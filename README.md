@@ -338,8 +338,8 @@ The full technical backlog (Epic 1 Wire Protocol v2 & Atomic Ordering, Epic 2 Au
 - [x] **Baseline `v1.0.0`:** Single-node epoll fast-path + SHM slab.
 - [x] **Epic 1 — Wire Protocol v2 & Atomic Ordering:** 80-byte frame, hardware CAS sequence guard, HLC auto-stamp, anti-replay horizon.
 - [x] **Epic 2 — Autonomous DNS Peer Discovery:** RFC 1035 stack, multi-A Headless extractor, timerfd refresh loop, zero-packet self-IP filtering (validated on 3-node Docker mesh + churn).
-- [ ] **Epic 3 — Zero-Blocking Mesh Replication** (in progress).
-- [ ] **Epic 4 — Cloud-Native Packaging, Examples & DX.**
+- [x] **Epic 3 — Zero-Blocking Mesh Replication:** TTL-gated non-blocking fan-out relay, validated by the chaos suite (concurrent flood convergence, netem reorder, split-brain heal, storm bounds).
+- [ ] **Epic 4 — Cloud-Native Packaging, Examples & DX** (in progress).
 
 ---
 

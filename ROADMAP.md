@@ -6,7 +6,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ## 📊 Status Board
 
-> **Baseline (`v1.0.0`):** Single-node UDP ingestion, register-level magic validation, 64-block aligned `/dev/shm/concrete.data` mapping (`rep movsb`), and `FROM scratch` ("The Void") container deployment are **100% green** (`>480k PPS`, sub-3µs latency). **Epic 1** (Protocol v2 & Atomic Ordering) and **Epic 2** (Native Autonomous DNS Peer Discovery) are **✅ complete** (80-byte frame, `lock cmpxchg` LWW guard, HLC auto-stamp, anti-replay horizon, timerfd-driven CoreDNS refresh with self-IP filtering — all acceptance tests green, including 3-node Docker mesh + churn). **Epic 3** (Zero-Blocking Mesh Replication) is in progress; **Epic 4** (Cloud-Native Packaging, Examples & Developer Experience) is scoped for `v2.0.0`.
+> **Baseline (`v1.0.0`):** Single-node UDP ingestion, register-level magic validation, 64-block aligned `/dev/shm/concrete.data` mapping (`rep movsb`), and `FROM scratch` ("The Void") container deployment are **100% green** (`>480k PPS`, sub-3µs latency). **Epic 1** (Protocol v2 & Atomic Ordering), **Epic 2** (Native Autonomous DNS Peer Discovery) and **Epic 3** (Zero-Blocking Mesh Replication) are **✅ complete** — validated end-to-end by the chaos suite: concurrent multi-node floods converge byte-identically (sha256), netem reorder causes zero state regressions, split-brain heals with stale replay rejected, zero sendto amplification and sub-1MiB RSS under a 50k storm. **Epic 4** (Cloud-Native Packaging, Examples & Developer Experience) is in progress.
 
 | Epic | Story | State | Target |
 |------|-------|-------|--------|
@@ -17,8 +17,8 @@ This document outlines the epics and user stories required to evolve **Concrete*
 | 2 · Autonomous DNS Peer Discovery | 2.2 RFC 1035 Multi-A-Record Extractor & Wire Query Builder (`dns_mesh_parse.asm`) | ✅ Done | `v2.0.0` |
 | 2 · Autonomous DNS Peer Discovery | 2.3 Non-Blocking `timerfd` Refresh & Self-IP Loopback Guard (`mesh_discovery.asm`) | ✅ Done | `v2.0.0` |
 | 3 · Zero-Blocking Mesh Replication | 3.1 TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) | ✅ Done | `v2.0.0` |
-| 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | 🔨 In Progress | `v2.0.0` |
-| 4 · Cloud-Native Packaging, Examples & DX | 4.1 Runnable Docker Mesh & Consumer Reference Examples (`examples/`) | ⬜ Planned | `v2.0.0` |
+| 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | ✅ Done | `v2.0.0` |
+| 4 · Cloud-Native Packaging, Examples & DX | 4.1 Runnable Docker Mesh & Consumer Reference Examples (`examples/`) | 🔨 In Progress | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.2 Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) | ⬜ Planned | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.3 Architecture Deep-Dive, ABI Contracts & Production Documentation (`docs/`, `README.md`) | ⬜ Planned | `v2.0.0` |
 
@@ -582,7 +582,9 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ---
 
-### Story 3.2: Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) — ⬜ PLANNED
+### Story 3.2: Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) — ✅ DONE (2026-12-02)
+
+**Implemented as `tests/chaos/test_mesh_convergence.py` (T3.2.1) + `tests/chaos/test_partition_heal.sh` (T3.2.2), driven by `tests/docker-compose.chaos.yml`.**
 
 **Epic:** Epic 3: Zero-Blocking Mesh Replication  
 **Estimate:** 5 Story Points  
@@ -634,6 +636,12 @@ This document outlines the epics and user stories required to evolve **Concrete*
 **T3.2.2 - Netem Reorder & Split-Brain Recovery (`tests/chaos/test_partition_heal.sh`)**
 - **Action:** Apply `netem` jitter/reordering and `iptables` partition between `node3` and `node1/node2`, inject conflicting sequences, heal partition, and verify convergence.
 - **Assert:** Zero monotonic regressions recorded by sidecar SHM watchers; full 3-node byte parity restored post-heal.
+
+> **✅ Story 3.2 Implementation Notes (2026-12-02):**
+> - Chaos topology `tests/docker-compose.chaos.yml`: 3 nodes sharing the `concrete-mesh` alias (published host UDP ports per node, `CONCRETE_MAX_SEQ_JUMP` raised to 10 min so cross-node `CLOCK_MONOTONIC` boot skew and split-brain windows are never horizon-blocked), per-node SHM inspector sidecars (`ipc: service:`), net-namespace control sidecars with `cap_add: NET_ADMIN` (`tc netem` on node2, `iptables` on node3), and an `audit` profile running the engine under `strace -c -e trace=sendto` for the storm bounds.
+> - **T3.2.1** (`test_mesh_convergence.py`): 3 producers fire ~10k auto-stamped primaries concurrently across overlapping blocks — the slabs ended **byte-identical (sha256) without needing the settle pass**, all nodes alive. A deterministic idempotent re-broadcast pass (`SETTLED_<block>`) is kept as the documented self-healing fallback for kernel-level packet loss.
+> - **T3.2.2** (`test_partition_heal.sh`), 4 phases all green: **A** `tc qdisc netem delay 15ms 10ms reorder 25%` on node2 + 1000 sequential block-0 writes → final counter **1000 on every node**, sidecar watcher (385 samples) recorded **zero regressions**; **B** `iptables DROP` isolating node3 → node3 wins locally with `STALE_SPLIT` (seq 4000) while node1/2 converge on `AFTER_SPLIT` (seq 5000); **C** heal → the fresher state re-broadcasts (auto-stamp clamps to 5001), node3 converges, and the stale seq-4000 replay is **rejected** at node1/node2; **D** 50k primary storm → audit node issued **20014 sendtos ≤ 2×ingested** (exactly 2× delivered + DNS, zero amplification) and **all node RSS < 1 MiB** (0.34–0.94 MiB, bound 2 MB).
+> - Test-orchestration hardening learned en route: profile services must be included in `compose down` (`--profile audit`), strace-audit containers need a trailing `sleep infinity` to survive the traced engine's exit, and `docker stats` MemUsage parsing must handle locale decimal commas + mixed-case units (`KiB`/`MiB`).
 
 ---
 

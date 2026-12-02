@@ -1,0 +1,99 @@
+# tests/docker-compose.chaos.yml - Chaos topology for Epic 3 validation
+# 3-node mesh + SHM watcher sidecars + net-namespace control sidecars
+# (tc netem / iptables) + a strace-audited node for the storm bounds test.
+#
+# CONCRETE_MAX_SEQ_JUMP is raised to 10 minutes: cross-node auto-stamps use
+# CLOCK_MONOTONIC (per-boot), and split-brain windows must not be horizon-
+# blocked once connectivity is restored.
+#
+# Profiles:
+#   (none)  - node1..3 + inspectors + netctl (convergence / netem / split-brain)
+#   audit   - + tracer (strace -c sendto for the storm bounds audit)
+x-node: &node
+  build:
+    context: ..
+    dockerfile: Dockerfile
+  image: blockmaker/concrete:chaos-test
+  ipc: shareable
+  environment: &node_env
+    - CONCRETE_MESH_HOST=concrete-mesh
+    - CONCRETE_DNS_INTERVAL=2
+    - CONCRETE_MAX_SEQ_JUMP=600000000000
+    - CONCRETE_LOG=2
+  networks:
+    mesh:
+      aliases:
+        - concrete-mesh
+
+services:
+  node1:
+    <<: *node
+    ports:
+      - "18080:8080/udp"
+  node2:
+    <<: *node
+    ports:
+      - "18081:8080/udp"
+  node3:
+    <<: *node
+    ports:
+      - "18082:8080/udp"
+
+  # SHM watchers: hash history + block-0 counter trace (regression detector)
+  shm1:
+    image: alpine:latest
+    command: sleep infinity
+    ipc: "service:node1"
+    depends_on: [node1]
+  shm2:
+    image: alpine:latest
+    command: sleep infinity
+    ipc: "service:node2"
+    depends_on: [node2]
+  shm3:
+    image: alpine:latest
+    command: sleep infinity
+    ipc: "service:node3"
+    depends_on: [node3]
+
+  # tc netem (node2 netns) and iptables (node3 netns) control pods
+  netctl2:
+    image: alpine:latest
+    command: sleep infinity
+    network_mode: "service:node2"
+    cap_add:
+      - NET_ADMIN
+    depends_on: [node2]
+  netctl3:
+    image: alpine:latest
+    command: sleep infinity
+    network_mode: "service:node3"
+    cap_add:
+      - NET_ADMIN
+    depends_on: [node3]
+
+  # strace-audited engine for the broadcast-storm bounds test
+  tracer:
+    image: alpine:latest
+    entrypoint: ""
+    command: sh -c "apk add -q strace >/dev/null 2>&1 && strace -c -e trace=sendto -o /tmp/sendto.stats /app/bin/concrete_core; sleep infinity"
+    environment:
+      - CONCRETE_MESH_HOST=concrete-mesh
+      - CONCRETE_DNS_INTERVAL=2
+      - CONCRETE_MAX_SEQ_JUMP=600000000000
+      - CONCRETE_LOG=0
+    volumes:
+      - ../bin:/app/bin:ro
+    ports:
+      - "18090:8080/udp"
+    ipc: shareable
+    networks:
+      mesh:
+        aliases:
+          - concrete-mesh
+    profiles:
+      - audit
+
+networks:
+  mesh:
+    name: concrete-chaos-mesh
