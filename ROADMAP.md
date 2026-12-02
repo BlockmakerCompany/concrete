@@ -14,8 +14,8 @@ This document outlines the epics and user stories required to evolve **Concrete*
 | 1 · Wire Protocol v2 & Atomic Ordering | 1.1 80-Byte Frame & Hardware CAS Sequence Guard (`seq_guard.asm`) | ✅ Done | `v2.0.0` |
 | 1 · Wire Protocol v2 & Atomic Ordering | 1.2 Local Sequence Generator & Anti-Replay Window (`seq_clock.asm`) | ✅ Done | `v2.0.0` |
 | 2 · Autonomous DNS Peer Discovery | 2.1 Zero-Heap Nameserver Loader & Bounded Name Walker (`dns_nameserver.asm`, `dns_name_skip.asm`) | ✅ Done | `v2.0.0` |
-| 2 · Autonomous DNS Peer Discovery | 2.2 RFC 1035 Multi-A-Record Extractor & Wire Query Builder (`dns_mesh_parse.asm`) | 🔨 In Progress | `v2.0.0` |
-| 2 · Autonomous DNS Peer Discovery | 2.3 Non-Blocking `timerfd` Refresh & Self-IP Loopback Guard (`mesh_discovery.asm`) | ⬜ Planned | `v2.0.0` |
+| 2 · Autonomous DNS Peer Discovery | 2.2 RFC 1035 Multi-A-Record Extractor & Wire Query Builder (`dns_mesh_parse.asm`) | ✅ Done | `v2.0.0` |
+| 2 · Autonomous DNS Peer Discovery | 2.3 Non-Blocking `timerfd` Refresh & Self-IP Loopback Guard (`mesh_discovery.asm`) | 🔨 In Progress | `v2.0.0` |
 | 3 · Zero-Blocking Mesh Replication | 3.1 TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) | ⬜ Planned | `v2.0.0` |
 | 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | ⬜ Planned | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.1 Runnable Docker Mesh & Consumer Reference Examples (`examples/`) | ⬜ Planned | `v2.0.0` |
@@ -316,7 +316,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ---
 
-### Story 2.2: RFC 1035 Multi-A-Record Extractor & Wire Query Builder (`dns_mesh_parse.asm`) — ⬜ PLANNED
+### Story 2.2: RFC 1035 Multi-A-Record Extractor & Wire Query Builder (`dns_mesh_parse.asm`) — ✅ DONE (2026-12-02)
 
 **Epic:** Epic 2: Autonomous DNS Peer Discovery  
 **Estimate:** 5 Story Points  
@@ -385,6 +385,13 @@ This document outlines the epics and user stories required to evolve **Concrete*
 **T2.2.2 - Headless DNS Wire Query Verification (`tests/sys/test_dns_mesh_query.py`)**
 - **Action:** Boot Concrete with `CONCRETE_MESH_HOST=concrete.mesh.local` under `strace -xx -e trace=sendto`.
 - **Assert:** Outbound UDP packet to `:53` matches `\x08concrete\x04mesh\x05local\x00\x00\x01\x00\x01`.
+
+> **✅ Story 2.2 Implementation Notes (2026-12-02):**
+> - **Query builder (AC1):** `dns_build_query` was already ported as `src/net/dns_qname.asm` and is covered wire-format-byte-for-byte by `dns_qname_test.c` (header `0x0100` flags, `QDCOUNT=1`, QNAME label encoding incl. `-` as data, `QTYPE=A`/`QCLASS=IN` tail, capacity/empty-label failures). Its engine-side transmission lands with Story 2.3 (the `dns_qbuf` staging with per-tick TXID mutation is exported from `dns_mesh_parse.asm`), so T2.2.2's `strace` sendto check is deferred to that story's integration suite.
+> - **Multi-A extractor (AC2/AC3):** new pure module `src/net/dns_mesh_parse.asm` (143 lines): `dns_parse_mesh_peers(RDI=buf, RSI=len, EDX=txid, RCX=peer_buf, R8D=port_be) -> EAX=0..64|-1`. Validates header (min len, TXID, QR=1, RCODE=0), walks `QDCOUNT` questions via the bounded `dns_skip_name` walker, then iterates **all** `ANCOUNT` records: `A/IN` + `RDLENGTH=4` + in-bounds RDATA -> 16-byte `sockaddr_in` (`AF_INET=2`, big-endian port, wire-order IPv4, zero `sin_zero`); CNAME/AAAA/non-IN and `0.0.0.0` are skipped; `>64` A records cap cleanly at `MAX_MESH_PEERS` while the rest of the packet is still bounds-validated; any malformed/truncated record returns `-1`.
+> - The bounded name walker is composed via single-unit `%include` (same pattern as `dns_parse.asm`) so the module is independently assemblable and unit-testable without cross-object linkage.
+> - New shared constants include `src/net/dns_defs.inc` (RFC 1035 frame layout, single source for mesh modules); module owns the `.bss` staging areas `dns_qbuf` (512B) and `peer_staging_buf` (1024B, 64×16B).
+> - **Tests green:** `src/net/dns_mesh_parse_test.c` (T2.2.1): single A, CNAME+4 compressed-name A records (AC2 exact scenario), 70 A records capped at 64 with sentinel-verified no-overflow, NXDOMAIN / TXID mismatch / truncated RDATA / truncated name / QR=0 all return `-1` with the peer buffer bit-for-bit untouched (sentinel check), `ANCOUNT=0` -> 0, `0.0.0.0` + AAAA skipped. Full suite: 6 unit suites green via `tests/run_unit_tests.sh`.
 
 ---
 
