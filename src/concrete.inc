@@ -7,15 +7,41 @@
 %define SYS_CLOSE       3
 %define SYS_MMAP        9
 %define SYS_SOCKET      41
+%define SYS_CONNECT     42
 %define SYS_SENDTO      44
 %define SYS_RECVFROM    45
 %define SYS_BIND        49
+%define SYS_GETSOCKNAME 51
 %define SYS_EXIT        60
 %define SYS_FTRUNCATE   77
 %define SYS_CLOCK_GETTIME 228
 %define SYS_EPOLL_WAIT  232
 %define SYS_EPOLL_CTL   233
 %define SYS_EPOLL_CREATE1 291
+%define SYS_TIMERFD_CREATE 283
+%define SYS_TIMERFD_SETTIME 286
+%define SYS_GETRANDOM   318
+
+; --- Socket / timer flags ---
+%define SOCK_NONBLOCK   2048
+%define SOCK_CLOEXEC    524288
+%define TFD_NONBLOCK    2048
+%define TFD_CLOEXEC     524288
+%define MSG_DONTWAIT    0x40
+%define AF_INET         2
+%define SOCK_DGRAM      2
+
+; --- Epoll event tags (epoll_data.u64 dispatch keys) ---
+%define TAG_LOCAL       1       ; fd_local: IPC trigger wake-ups
+%define TAG_REMOTE      2       ; fd_remote: cluster ingestion (hot path)
+%define TAG_DNS_TIMER   3       ; dns_timer_fd: mesh refresh tick
+%define TAG_DNS_UDP     4       ; dns_fd: CoreDNS replies
+
+; --- Mesh discovery (Story 2.3) ---
+%define DNS_PORT_BE     0x3500  ; htons(53) as stored in sin_port
+%define LOOPBACK_BE     0x0100007F
+%define DNS_INITIAL_FIRE_NS 1000000  ; first tick fires 1ms after boot
+%define DEFAULT_DNS_INTERVAL 5       ; seconds between mesh refresh ticks
 
 ; --- Concrete Constants ---
 %define SHM_SIZE        4096

@@ -1,0 +1,28 @@
+# tests/docker-compose.mesh.yml - 3-node Concrete mesh over Docker's embedded DNS
+# The shared network alias "concrete-mesh" makes Docker's resolver (127.0.0.11)
+# answer the engines' Type-A queries with every member container's IP, exactly
+# like a Kubernetes Headless Service behind CoreDNS.
+services:
+  node1: &node
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: blockmaker/concrete:mesh-test
+    environment:
+      - CONCRETE_MESH_HOST=concrete-mesh
+      - CONCRETE_DNS_INTERVAL=2
+      - CONCRETE_LOG=2
+    networks:
+      mesh:
+        aliases:
+          - concrete-mesh
+  node2: *node
+  node3: *node
+  node4:
+    <<: *node
+    profiles:
+      - churn
+
+networks:
+  mesh:
+    name: concrete-mesh-test

@@ -230,8 +230,10 @@ Concrete is highly customizable through Environment Variables. This makes it a p
 | :--- | :--- | :--- |
 | `CONCRETE_PORT` | `8080` | The base UDP port. The Agent listens for cluster syncs on this port, and opens `PORT + 1` (e.g., 8081) for local IPC triggers. |
 | `CONCRETE_SHM` | `/dev/shm/concrete.data` | The absolute path to the POSIX Shared Memory file. |
-| `CONCRETE_LOG` | `1` | Verbosity level. `0` = Silent (Max Performance), `1` = Info (Startup/Shutdown), `2` = Debug (Trace every delta/merge). |
+| `CONCRETE_LOG` | `1` | Verbosity level. `0` = Silent (Max Performance), `1` = Info (Startup/Shutdown), `2` = Debug (Trace every delta/merge + mesh discovery). |
 | `CONCRETE_MAX_SEQ_JUMP` | `60000000000` | Anti-replay horizon in nanoseconds. Incoming `seq_id` deltas beyond `current + jump` are dropped in registers, so a poisoned future stamp can never freeze a block. |
+| `CONCRETE_MESH_HOST` | *(unset)* | Headless service name for mesh peer discovery. Unset = pure standalone mode (zero DNS boot work, zero extra descriptors). |
+| `CONCRETE_DNS_INTERVAL` | `5` | Seconds between mesh refresh queries (first query fires 1ms after boot). |
 
 ### Example `docker-compose.yml` snippet:
 
@@ -335,8 +337,8 @@ The full technical backlog (Epic 1 Wire Protocol v2 & Atomic Ordering, Epic 2 Au
 **Status snapshot:**
 - [x] **Baseline `v1.0.0`:** Single-node epoll fast-path + SHM slab.
 - [x] **Epic 1 — Wire Protocol v2 & Atomic Ordering:** 80-byte frame, hardware CAS sequence guard, HLC auto-stamp, anti-replay horizon.
-- [ ] **Epic 2 — Autonomous DNS Peer Discovery** (in progress).
-- [ ] **Epic 3 — Zero-Blocking Mesh Replication.**
+- [x] **Epic 2 — Autonomous DNS Peer Discovery:** RFC 1035 stack, multi-A Headless extractor, timerfd refresh loop, zero-packet self-IP filtering (validated on 3-node Docker mesh + churn).
+- [ ] **Epic 3 — Zero-Blocking Mesh Replication** (in progress).
 - [ ] **Epic 4 — Cloud-Native Packaging, Examples & DX.**
 
 ---

@@ -4,6 +4,7 @@
 extern _atoi
 extern seq_clock_init
 global init_env
+global _get_env
 global addr_local, addr_remote, addr_dest
 global shm_path_ptr, current_log_level
 global mesh_host_ptr, mesh_enabled
@@ -38,7 +39,8 @@ init_env:
 
     ; 1. Search for CONCRETE_LOG
     mov rdi, env_log_key
-    call _get_env_internal
+    mov rsi, r9                    ; _get_env takes the envp base in RSI
+    call _get_env
     test rax, rax
     jz .default_log
     mov rsi, rax
@@ -51,7 +53,8 @@ init_env:
 .setup_shm:
     ; 2. Search for CONCRETE_SHM
     mov rdi, env_shm_key
-    call _get_env_internal
+    mov rsi, r9
+    call _get_env
     test rax, rax
     jnz .apply_shm
     mov rax, shm_default
@@ -60,7 +63,8 @@ init_env:
 
     ; 3. Search for CONCRETE_PORT
     mov rdi, env_port_key
-    call _get_env_internal
+    mov rsi, r9
+    call _get_env
     test rax, rax
     jz .default_port
     mov rsi, rax
@@ -97,7 +101,8 @@ init_env:
 
     ; 4. Anti-replay horizon for the sequence clock (Story 1.2)
     mov rdi, env_jump_key
-    call _get_env_internal
+    mov rsi, r9
+    call _get_env
     test rax, rax
     jz .default_jump
     mov rdi, rax
@@ -111,7 +116,8 @@ init_env:
     ; 5. Mesh discovery opt-in (Story 2.1): CONCRETE_MESH_HOST
     ;    Unset/empty keeps pure standalone mode: zero DNS boot work.
     mov rdi, env_mesh_key
-    call _get_env_internal
+    mov rsi, r9
+    call _get_env
     test rax, rax
     jz .mesh_off
     mov [mesh_host_ptr], rax
@@ -125,10 +131,12 @@ init_env:
     ret
 
 ; --- Search for variables in envp ---
-_get_env_internal:
-    push r9                 ; Save the start of envp
+; _get_env: RDI=key (NUL-terminated), RSI=envp[] base -> RAX=value ptr or 0
+_get_env:
+    push rsi                ; Save the envp base cursor
+    mov r10, rsi            ; R10 walks the envp array
 .loop:
-    mov rsi, [r9]           ; Load pointer to "KEY=VAL"
+    mov rsi, [r10]          ; Load pointer to "KEY=VAL"
     test rsi, rsi           ; End of envp (null)?
     jz .not_found
 
@@ -136,10 +144,10 @@ _get_env_internal:
     push rsi
 .compare:
     mov al, [rdi]
-    mov bl, [rsi]
+    mov dl, [rsi]           ; RDX is caller-saved: no RBX pollution
     test al, al             ; Reached the end of the searched key?
     jz .check_equal
-    cmp al, bl
+    cmp al, dl
     jne .next_var
     inc rdi
     inc rsi
@@ -151,14 +159,14 @@ _get_env_internal:
     mov rax, rsi            ; Return pointer to the value
     pop rsi
     pop rdi
-    pop r9
+    pop rsi                 ; Restore (discard) the envp base
     ret
 .next_var:
     pop rsi
     pop rdi
-    add r9, 8               ; Next pointer in envp
+    add r10, 8              ; Next pointer in envp
     jmp .loop
 .not_found:
     xor rax, rax
-    pop r9
+    pop rsi                 ; Restore (discard) the envp base
     ret

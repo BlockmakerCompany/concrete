@@ -6,7 +6,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ## 📊 Status Board
 
-> **Baseline (`v1.0.0`):** Single-node UDP ingestion, register-level magic validation, 64-block aligned `/dev/shm/concrete.data` mapping (`rep movsb`), and `FROM scratch` ("The Void") container deployment are **100% green** (`>480k PPS`, sub-3µs latency). **Epic 1** (Protocol v2 & Atomic Ordering) is **✅ complete** (80-byte frame, `lock cmpxchg` LWW guard, HLC auto-stamp, anti-replay horizon — all acceptance tests green). **Epic 2** (Native Autonomous DNS Peer Discovery) is in progress; **Epic 3** (Zero-Blocking Mesh Replication) and **Epic 4** (Cloud-Native Packaging, Examples & Developer Experience) are scoped for `v2.0.0`.
+> **Baseline (`v1.0.0`):** Single-node UDP ingestion, register-level magic validation, 64-block aligned `/dev/shm/concrete.data` mapping (`rep movsb`), and `FROM scratch` ("The Void") container deployment are **100% green** (`>480k PPS`, sub-3µs latency). **Epic 1** (Protocol v2 & Atomic Ordering) and **Epic 2** (Native Autonomous DNS Peer Discovery) are **✅ complete** (80-byte frame, `lock cmpxchg` LWW guard, HLC auto-stamp, anti-replay horizon, timerfd-driven CoreDNS refresh with self-IP filtering — all acceptance tests green, including 3-node Docker mesh + churn). **Epic 3** (Zero-Blocking Mesh Replication) is in progress; **Epic 4** (Cloud-Native Packaging, Examples & Developer Experience) is scoped for `v2.0.0`.
 
 | Epic | Story | State | Target |
 |------|-------|-------|--------|
@@ -15,8 +15,8 @@ This document outlines the epics and user stories required to evolve **Concrete*
 | 1 · Wire Protocol v2 & Atomic Ordering | 1.2 Local Sequence Generator & Anti-Replay Window (`seq_clock.asm`) | ✅ Done | `v2.0.0` |
 | 2 · Autonomous DNS Peer Discovery | 2.1 Zero-Heap Nameserver Loader & Bounded Name Walker (`dns_nameserver.asm`, `dns_name_skip.asm`) | ✅ Done | `v2.0.0` |
 | 2 · Autonomous DNS Peer Discovery | 2.2 RFC 1035 Multi-A-Record Extractor & Wire Query Builder (`dns_mesh_parse.asm`) | ✅ Done | `v2.0.0` |
-| 2 · Autonomous DNS Peer Discovery | 2.3 Non-Blocking `timerfd` Refresh & Self-IP Loopback Guard (`mesh_discovery.asm`) | 🔨 In Progress | `v2.0.0` |
-| 3 · Zero-Blocking Mesh Replication | 3.1 TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) | ⬜ Planned | `v2.0.0` |
+| 2 · Autonomous DNS Peer Discovery | 2.3 Non-Blocking `timerfd` Refresh & Self-IP Loopback Guard (`mesh_discovery.asm`) | ✅ Done | `v2.0.0` |
+| 3 · Zero-Blocking Mesh Replication | 3.1 TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) | 🔨 In Progress | `v2.0.0` |
 | 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | ⬜ Planned | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.1 Runnable Docker Mesh & Consumer Reference Examples (`examples/`) | ⬜ Planned | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.2 Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) | ⬜ Planned | `v2.0.0` |
@@ -395,7 +395,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ---
 
-### Story 2.3: Non-Blocking `timerfd` Refresh & Self-IP Loopback Guard (`mesh_discovery.asm`) — ⬜ PLANNED
+### Story 2.3: Non-Blocking `timerfd` Refresh & Self-IP Loopback Guard (`mesh_discovery.asm`) — ✅ DONE (2026-12-02)
 
 **Epic:** Epic 2: Autonomous DNS Peer Discovery  
 **Estimate:** 5 Story Points  
@@ -461,6 +461,14 @@ This document outlines the epics and user stories required to evolve **Concrete*
 **T2.3.2 - Dynamic Scale-Up / Pod Churn Convergence (`tests/sys/test_dns_churn.py`)**
 - **Action:** Start a 4th container (`node4`) under the `concrete-mesh` network alias while `node1..3` are under active UDP traffic.
 - **Assert:** On the next `timerfd` cycle (`<= 5s`), `node1..3` automatically update `peer_count` from `2` to `3` without dropping incoming packets or restarting.
+
+> **✅ Story 2.3 Implementation Notes (2026-12-02):**
+> - Decomposed into four atomic modules under `src/sync/` (all ≤150 lines with ≤35-line sidecars): `mesh_discovery.asm` (boot: non-blocking `dns_fd` + interval `timerfd` registered with `epoll_data` tags 3/4, resolver sockaddr from `dns_ns_ip`, `CONCRETE_DNS_INTERVAL` parsing, host-length cache), `mesh_refresh.asm` (tick: drain expiry + `getrandom` TXID + `dns_build_query` into `dns_qbuf` + `MSG_DONTWAIT` sendto; reply: `recvfrom` + `dns_parse_mesh_peers` + delegate swap), `mesh_selfip.asm` (zero-packet self detection) and `mesh_swap.asm` (filter + compact + publish).
+> - **Self-IP design evolution (caught by the Docker tests):** the resolver-toward probe (connect/getsockname) cannot be trusted when the resolver itself is loopback — Docker's embedded DNS is `127.0.0.11` — so a cached loopback self-IP would poison the filter. Solution: the probe result is discarded when it lands on `127.x`, and `mesh_peer_swap` authoritatively tests each candidate with `mesh_selfip_check`: connect a UDP socket toward the candidate's own ip:port; if the local endpoint equals the candidate it is us (zero packets on the wire; verdict errors are never propagated as negative). The first authoritative match is cached for the fast path.
+> - Engine wiring (`concrete_main.asm`): socket registration now runs off a `{fd, tag}` table; the mesh plane joins the epoll set only when `CONCRETE_MESH_HOST` is set (standalone keeps exactly 2 descriptors, zero extra syscalls). New shared `_die` helper in `concrete_utils.asm` (STDERR + exit 1), `_print_dec` for the `Concrete: MESH peers: <n>` debug line, and `_get_env` is now public (`(rdi=key, rsi=envp)`) for cross-module env parsing.
+> - Bugs found & fixed by the live loop: `timerfd_settime` flags left garbage (EINVAL), the epoll registration leaked the probe fd into `rdi`, `pop rax` clobbered `dns_build_query`'s return length (59607-byte sendto → EFAULT), and `mesh_selfip_check` returned the local IP as the "verdict" (everything looked like self → 0 peers).
+> - **Tests green:** `tests/sys/test_dns_mesh_discovery.py` (T2.3.1: 3 containers on the `concrete-mesh` alias via Docker embedded DNS, each node logs exactly **2** peers — self and loopback filtered — with `tests/docker-compose.mesh.yml` and deterministic `down -v --remove-orphans` cleanup) and `tests/sys/test_dns_churn.py` (T2.3.2: node4 joins mid-flight, all existing nodes raise `peer_count` 2 -> 3 on the next 2s cycle without restarting). Host-level sanity: `CONCRETE_MESH_HOST=localhost` -> 0 peers (loopback filtered), `CONCRETE_MESH_HOST=google.com` -> real A records kept; NXDOMAIN/timeout replies keep the previous table (AC4). Full regression: 6 unit suites + T1.1.x/T1.2.x/T2.1.2 + functional suite all green.
+> - Level-triggered `EPOLLIN` was chosen over the roadmap's `EPOLLET` note for the DNS descriptors: with a single-threaded loop it guarantees no descriptor stalls if more than one reply datagram queues between ticks.
 
 ---
 

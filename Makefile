@@ -24,7 +24,13 @@ CORE_OBJS = $(OBJ_DIR)/concrete_main.o \
             $(OBJ_DIR)/sync/seq_guard.o \
             $(OBJ_DIR)/sync/seq_clock.o \
             $(OBJ_DIR)/net/dns_nameserver.o \
-            $(OBJ_DIR)/net/resolv_conf.o
+            $(OBJ_DIR)/net/resolv_conf.o \
+            $(OBJ_DIR)/net/dns_qname.o \
+            $(OBJ_DIR)/net/dns_mesh_parse.o \
+            $(OBJ_DIR)/sync/mesh_discovery.o \
+            $(OBJ_DIR)/sync/mesh_refresh.o \
+            $(OBJ_DIR)/sync/mesh_selfip.o \
+            $(OBJ_DIR)/sync/mesh_swap.o
 
 # The Trigger (Wake-up injector)
 # We also include utils.o in case the trigger needs _print_str

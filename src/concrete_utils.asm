@@ -2,6 +2,8 @@
 section .text
     global _print_str
     global _atoi
+    global _print_dec
+    global _die
     global _log_info
     global _log_debug
 
@@ -49,6 +51,51 @@ _print_str:
     pop rdi
     pop rax
     ret
+
+; -----------------------------------------------------------------------------
+; _print_dec: Prints an unsigned 64-bit integer in decimal (RDI = value)
+; -----------------------------------------------------------------------------
+_print_dec:
+    push rax
+    push rcx
+    push rdx
+    push rsi                ; 5 pushes: RSP % 16 == 0 at the _print_str call
+    push rdi
+    mov rax, rdi
+    lea rsi, [dec_buf + 20]
+    mov byte [rsi], 0       ; NUL terminator
+    mov rcx, 10
+.split_loop:
+    xor edx, edx
+    div rcx                 ; RDX = remainder digit, RAX = quotient
+    add dl, '0'
+    dec rsi
+    mov [rsi], dl
+    test rax, rax
+    jnz .split_loop
+    call _print_str
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    ret
+
+section .bss
+dec_buf resb 21          ; max 20 digits + NUL
+
+section .text
+
+; -----------------------------------------------------------------------------
+; _die: Print a message (RSI=ptr, RDX=len) to STDERR and exit(1). No return.
+; -----------------------------------------------------------------------------
+_die:
+    mov rax, 1          ; sys_write
+    mov rdi, 2          ; stderr
+    syscall
+    mov rax, 60         ; sys_exit
+    mov rdi, 1
+    syscall
 
 ; -----------------------------------------------------------------------------
 ; _atoi: String to Integer
