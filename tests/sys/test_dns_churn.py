@@ -67,7 +67,8 @@ def main():
                 print(f"FAIL: {n} regressed after convergence: {counts}")
                 return 1
     finally:
-        compose("down", "-v", "--remove-orphans", check=False)
+        # --profile churn: down must cover services started via the profile
+        compose("--profile", "churn", "down", "-v", "--remove-orphans", check=False)
 
     print("[PASS] T2.3.2 test_dns_churn.py")
     return 0

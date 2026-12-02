@@ -10,6 +10,7 @@ extern _log_debug
 ; Sequence clock + guard (src/sync): HLC stamping, horizon, CAS commit
 extern block_seq_table
 extern seq_clock_resolve
+extern mesh_relay_frame
 
 ; Global variables (defined in main/env)
 extern shm_ptr, fd_local, fd_remote
@@ -71,12 +72,9 @@ sync_handle_local:
     test eax, eax
     jnz .pop_next                   ; stale (seq wrapped): skip broadcast
 
-    ; 4. Send to the Cluster
-    mov rdi, [fd_remote]
+    ; Fan the committed mutation out to the mesh (TTL 1 -> 0 in place)
     mov rsi, tx_buffer
-    mov rdx, FRAME_SIZE
-    mov rcx, addr_dest
-    call net_send_udp
+    call mesh_relay_frame
 
 .pop_next:
     pop rbx
@@ -134,6 +132,11 @@ sync_handle_remote:
     cld
     rep movsb
     mfence
+
+    ; Fan primary frames out to the mesh peers (TTL 1 -> 0 in place);
+    ; replica frames (ttl=0) return immediately, no broadcast loops.
+    mov rsi, rx_buffer
+    call mesh_relay_frame
 
     mov rsi, msg_remote
     call _log_debug                 ; Only report in Debug mode

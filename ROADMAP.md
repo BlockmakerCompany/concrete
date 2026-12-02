@@ -16,8 +16,8 @@ This document outlines the epics and user stories required to evolve **Concrete*
 | 2 · Autonomous DNS Peer Discovery | 2.1 Zero-Heap Nameserver Loader & Bounded Name Walker (`dns_nameserver.asm`, `dns_name_skip.asm`) | ✅ Done | `v2.0.0` |
 | 2 · Autonomous DNS Peer Discovery | 2.2 RFC 1035 Multi-A-Record Extractor & Wire Query Builder (`dns_mesh_parse.asm`) | ✅ Done | `v2.0.0` |
 | 2 · Autonomous DNS Peer Discovery | 2.3 Non-Blocking `timerfd` Refresh & Self-IP Loopback Guard (`mesh_discovery.asm`) | ✅ Done | `v2.0.0` |
-| 3 · Zero-Blocking Mesh Replication | 3.1 TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) | 🔨 In Progress | `v2.0.0` |
-| 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | ⬜ Planned | `v2.0.0` |
+| 3 · Zero-Blocking Mesh Replication | 3.1 TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) | ✅ Done | `v2.0.0` |
+| 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | 🔨 In Progress | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.1 Runnable Docker Mesh & Consumer Reference Examples (`examples/`) | ⬜ Planned | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.2 Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) | ⬜ Planned | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.3 Architecture Deep-Dive, ABI Contracts & Production Documentation (`docs/`, `README.md`) | ⬜ Planned | `v2.0.0` |
@@ -479,7 +479,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ---
 
-### Story 3.1: TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) — ⬜ PLANNED
+### Story 3.1: TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) — ✅ DONE (2026-12-02)
 
 **Epic:** Epic 3: Zero-Blocking Mesh Replication  
 **Estimate:** 5 Story Points  
@@ -573,6 +573,12 @@ This document outlines the epics and user stories required to evolve **Concrete*
 **T3.1.2 - `MSG_DONTWAIT` Syscall Audit (`tests/sys/test_relay_nonblocking.sh`)**
 - **Action:** Trace a 2-node cluster under `strace -e trace=sendto` while injecting 100 primary (`ttl = 1`) frames.
 - **Assert:** Every `sendto` call includes `MSG_DONTWAIT` (`0x40`) in `r10` and `len = 80` in `rdx`.
+
+> **✅ Story 3.1 Implementation Notes (2026-12-02):**
+> - New module `src/sync/mesh_relay.asm` (66 lines): `mesh_relay_frame(rsi=frame)` mutates the TTL byte `1 -> 0` in place (single-hop loop guard) and issues one `sys_sendto(fd_remote, frame, 80, MSG_DONTWAIT, peer[i], 16)` per `peer_table` entry. `ttl == 0` returns immediately (replicas are never re-relayed — zero storms); `peer_count == 0` exits in 2 instructions; any negative sendto return (`-EAGAIN`/`-ENETUNREACH`) only does `lock inc mesh_tx_drops` and continues with the next peer.
+> - Wired into **both** commit paths in `concrete_sync.asm`: the ingestion RX path (after CAS + SHM commit, external producers on port 8080) and the legacy local wake-up path (dirty-bitmap broadcast on 8081, which now relays to the mesh instead of the single-node `addr_dest` loopback send). Self-loopback is harmless by construction: the locally broadcast frame carries `seq == current` and is rejected as a stale duplicate before touching SHM or re-relaying.
+> - Test infrastructure: `tests/docker-compose.mesh.yml` grew `ipc: shareable` donor nodes, published host UDP entrypoints, per-node alpine SHM inspector sidecars (`ipc: service:nodeX`), and a `tracer` profile (strace-wrapped engine inside the mesh). Deterministic `down -v --remove-orphans` cleanup incl. profile services.
+> - **Tests green:** `tests/unit/test_mesh_relay_ttl.py` (T3.1.1: a `ttl=1` primary frame converges to all 3 nodes via real Docker DNS discovery with stamped seq + mutated TTL; a `ttl=0` replica frame is applied locally and **never** re-relayed — asserted byte-exact through the sidecars) and `tests/sys/test_relay_nonblocking.sh` (T3.1.2: **450 relay sendtos observed, 100% carrying `MSG_DONTWAIT` with `len = 80`**, DNS queries 31 bytes — also non-blocking). Full regression green (6 unit suites, T1.1.x/T1.2.x/T2.1.2/T2.3.1, functional suite); standalone AC4 re-verified: 450k frames with the relay in the hot path, **0.000% kernel RX drops**.
 
 ---
 

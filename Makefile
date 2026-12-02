@@ -30,7 +30,8 @@ CORE_OBJS = $(OBJ_DIR)/concrete_main.o \
             $(OBJ_DIR)/sync/mesh_discovery.o \
             $(OBJ_DIR)/sync/mesh_refresh.o \
             $(OBJ_DIR)/sync/mesh_selfip.o \
-            $(OBJ_DIR)/sync/mesh_swap.o
+            $(OBJ_DIR)/sync/mesh_swap.o \
+            $(OBJ_DIR)/sync/mesh_relay.o
 
 # The Trigger (Wake-up injector)
 # We also include utils.o in case the trigger needs _print_str
