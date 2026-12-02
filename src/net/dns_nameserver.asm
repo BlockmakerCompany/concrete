@@ -30,6 +30,8 @@
 %include "config.inc"
 default rel
 
+extern resolv_conf_nameserver
+
 %define DNS_NS_BUF_SIZE 4096
 
 section .rodata

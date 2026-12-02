@@ -3,9 +3,9 @@
 ## Directory Topology
 | Directory | Responsibility | Status |
 |-----------|----------------|--------|
-| `src/net/` | Boot-time DNS service discovery (ported from la-roca-identity). Boot phase only; never on the epoll hot path. | Ported (Epic 2 wiring pending) |
-| `src/sync/` | LWW ordering: Wire Protocol v2 sequence guard, per-block CAS table. | Active (Story 1.1) |
-| `src/*.asm` (top level) | Engine entry point, environment, sockets, SHM, sync handlers, signals, utils, trigger tool. v1.0.0 baseline modules. | Active |
+| `src/net/` | Boot-time DNS service discovery (ported from la-roca-identity). Boot phase only; never on the epoll hot path. | Wired (Story 2.1: nameserver boot gate) |
+| `src/sync/` | LWW ordering: Wire Protocol v2 sequence guard, per-block CAS table. | Active |
+| `src/*.asm` (top level) | Engine entry point, environment, sockets, SHM, sync handlers, signals, utils, trigger tool. | Active |
 
 ## Shared Definitions
 - `src/concrete.inc` — engine syscalls, Wire Protocol v2 frame layout, block

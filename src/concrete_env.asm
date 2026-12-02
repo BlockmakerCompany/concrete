@@ -6,12 +6,14 @@ extern seq_clock_init
 global init_env
 global addr_local, addr_remote, addr_dest
 global shm_path_ptr, current_log_level
+global mesh_host_ptr, mesh_enabled
 
 section .data
     env_port_key db "CONCRETE_PORT", 0
     env_shm_key  db "CONCRETE_SHM", 0
     env_log_key  db "CONCRETE_LOG", 0
     env_jump_key db "CONCRETE_MAX_SEQ_JUMP", 0
+    env_mesh_key db "CONCRETE_MESH_HOST", 0
     shm_default  db "/dev/shm/concrete.data", 0
 
 section .bss
@@ -22,6 +24,10 @@ section .bss
 
     shm_path_ptr      resq 1
     current_log_level resq 1 ; 0=Silent, 1=Info, 2=Debug
+
+    ; Mesh discovery (Epic 2): opt-in via CONCRETE_MESH_HOST
+    mesh_host_ptr     resq 1 ; pointer to the headless service name
+    mesh_enabled      resq 1 ; 0 = standalone v1 mode, 1 = mesh mode
 
 section .text
 
@@ -102,6 +108,20 @@ init_env:
 .init_jump:
     call seq_clock_init
 
+    ; 5. Mesh discovery opt-in (Story 2.1): CONCRETE_MESH_HOST
+    ;    Unset/empty keeps pure standalone mode: zero DNS boot work.
+    mov rdi, env_mesh_key
+    call _get_env_internal
+    test rax, rax
+    jz .mesh_off
+    mov [mesh_host_ptr], rax
+    mov qword [mesh_enabled], 1
+    jmp .env_done
+.mesh_off:
+    mov qword [mesh_host_ptr], 0
+    mov qword [mesh_enabled], 0
+
+.env_done:
     ret
 
 ; --- Search for variables in envp ---

@@ -13,6 +13,10 @@ extern net_create_udp, net_bind_udp
 extern _log_info, _log_debug
 extern sync_handle_local, sync_handle_remote
 
+; Mesh boot gate (Story 2.1): opt-in nameserver load
+extern mesh_enabled
+extern dns_nameserver_load
+
 ; Imported from concrete_env.asm
 extern addr_local, addr_remote, shm_path_ptr
 
@@ -20,6 +24,8 @@ section .data
     msg_start   db "Concrete: Dynamic Epoll Core Started.", 10, 0
     msg_local   db "Concrete: LOCAL Event -> Delta sent to Cluster.", 10, 0
     msg_remote  db "Concrete: REMOTE Event -> Merge applied to RAM.", 10, 0
+    msg_dns_fail db "ERROR: DNS Nameserver load failed", 10, 0
+    DNS_FAIL_LEN equ $ - msg_dns_fail
 
 section .bss
     ; Real buffers and file descriptors live here
@@ -42,6 +48,26 @@ _start:
 
     ; --- [UPDATED] Activate Graceful Shutdown ---
     call init_signals
+
+    ; --- [MESH GATE] Boot-time nameserver load (Story 2.1).
+    ; Standalone mode (CONCRETE_MESH_HOST unset) skips DNS entirely.
+    cmp qword [mesh_enabled], 0
+    je .mesh_bypassed
+    call dns_nameserver_load        ; EAX = network-order IPv4 or 0
+    test eax, eax
+    jz .dns_fatal
+    jmp .mesh_bypassed
+.dns_fatal:
+    ; Hard fail before any socket: "The Void" has no shell to recover with
+    mov rax, SYS_WRITE
+    mov rdi, 2                      ; STDERR
+    mov rsi, msg_dns_fail
+    mov rdx, DNS_FAIL_LEN
+    syscall
+    mov rax, SYS_EXIT
+    mov rdi, 1
+    syscall
+.mesh_bypassed:
 
     ; 2. RESOURCES: Shared Memory
     mov rdi, [shm_path_ptr]

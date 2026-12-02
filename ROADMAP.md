@@ -13,8 +13,8 @@ This document outlines the epics and user stories required to evolve **Concrete*
 | 0 · Baseline (`v1.0.0`) | 0.1 Single-Node Epoll Fast-Path & SHM Slab (`concrete_core.asm`) | ✅ Done | `v1.0.0` |
 | 1 · Wire Protocol v2 & Atomic Ordering | 1.1 80-Byte Frame & Hardware CAS Sequence Guard (`seq_guard.asm`) | ✅ Done | `v2.0.0` |
 | 1 · Wire Protocol v2 & Atomic Ordering | 1.2 Local Sequence Generator & Anti-Replay Window (`seq_clock.asm`) | ✅ Done | `v2.0.0` |
-| 2 · Autonomous DNS Peer Discovery | 2.1 Zero-Heap Nameserver Loader & Bounded Name Walker (`dns_nameserver.asm`, `dns_name_skip.asm`) | ⬜ Planned | `v2.0.0` |
-| 2 · Autonomous DNS Peer Discovery | 2.2 RFC 1035 Multi-A-Record Extractor & Wire Query Builder (`dns_mesh_parse.asm`) | ⬜ Planned | `v2.0.0` |
+| 2 · Autonomous DNS Peer Discovery | 2.1 Zero-Heap Nameserver Loader & Bounded Name Walker (`dns_nameserver.asm`, `dns_name_skip.asm`) | ✅ Done | `v2.0.0` |
+| 2 · Autonomous DNS Peer Discovery | 2.2 RFC 1035 Multi-A-Record Extractor & Wire Query Builder (`dns_mesh_parse.asm`) | 🔨 In Progress | `v2.0.0` |
 | 2 · Autonomous DNS Peer Discovery | 2.3 Non-Blocking `timerfd` Refresh & Self-IP Loopback Guard (`mesh_discovery.asm`) | ⬜ Planned | `v2.0.0` |
 | 3 · Zero-Blocking Mesh Replication | 3.1 TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) | ⬜ Planned | `v2.0.0` |
 | 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | ⬜ Planned | `v2.0.0` |
@@ -250,7 +250,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ---
 
-### Story 2.1: Zero-Heap Nameserver Loader & Bounded Name Walker (`dns_nameserver.asm`, `dns_name_skip.asm`) — ⬜ PLANNED
+### Story 2.1: Zero-Heap Nameserver Loader & Bounded Name Walker (`dns_nameserver.asm`, `dns_name_skip.asm`) — ✅ DONE (2026-12-02)
 
 **Epic:** Epic 2: Autonomous DNS Peer Discovery  
 **Estimate:** 3 Story Points  
@@ -307,6 +307,12 @@ This document outlines the epics and user stories required to evolve **Concrete*
 **T2.1.2 - `/etc/resolv.conf` Extraction & Caching Trace (`tests/sys/test_dns_resolv_conf.sh`)**
 - **Action:** Launch Concrete in Docker with `CONCRETE_MESH_HOST=concrete-headless` and a read-only bind-mounted `/etc/resolv.conf` containing `nameserver 10.0.0.53`, traced under `strace -e openat,open,read,close`.
 - **Assert:** `/etc/resolv.conf` is opened and read exactly once during boot, and `dns_ns_ip` caches `10.0.0.53`.
+
+> **✅ Story 2.1 Implementation Notes (2026-12-02):**
+> - The RFC 1035 stack from `la-roca-identity` was already ported under `src/net/` (`dns_nameserver.asm`, `dns_name_skip.asm`, `resolv_conf.asm`, + pure C suites). Story 2.1 wired it into the engine boot: `concrete_env.asm` now parses `CONCRETE_MESH_HOST` into `mesh_enabled` / `mesh_host_ptr` (unset/empty => pure standalone v1 mode), and `concrete_main.asm` gates `dns_nameserver_load` behind that flag before any socket resource is created.
+> - **Fatal path verified:** mesh mode + unreadable/`nameserver`-less `/etc/resolv.conf` (empty file bind-mounted via `unshare -rm`) prints `ERROR: DNS Nameserver load failed` to **STDERR** and exits with code `1` before entering `epoll`.
+> - Added `extern resolv_conf_nameserver` to `dns_nameserver.asm` (implicit in the source project); `Makefile` now builds `obj/net/`.
+> - **Tests green:** `src/net/dns_name_skip_test.c` (T2.1.1, via `tests/run_unit_tests.sh`) and the new `tests/sys/test_dns_resolv_conf.sh` (T2.1.2): scenario A `strace` audit proves exactly **1** `resolv.conf` open at boot; scenario C verifies the `.bss` cache `dns_ns_ip` holds the primary nameserver in network byte order (read via `/proc/pid/mem` on a direct child — sandbox `yama` blocks reading under a `strace` ancestor, so the cache check runs tracer-free); scenario B proves standalone mode performs **0** `resolv.conf` syscalls.
 
 ---
 
