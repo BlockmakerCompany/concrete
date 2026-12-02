@@ -39,16 +39,21 @@ Concrete provides a **Zero-Copy Data Plane** written in x86_64 Assembly. It acts
 
 
 ### 1. The Ingestion Interface (UDP)
-A sensor or a ticker-plant sends a raw UDP frame.
-* **Header (8 bytes):** `CONCRETE` (Magic validation).
-* **Index (8 bytes):** Target Block ID (0-63).
+A sensor or a ticker-plant sends a raw UDP frame (**Wire Protocol v2**, 80 bytes):
+* **Magic (4 bytes):** `CONC` (`0x434E4F43` little-endian) — instant register-level validation.
+* **TTL (1 byte):** Hop flag. `1` = primary ingress (eligible for mesh fan-out), `0` = internal replica.
+* **Block ID (1 byte):** Target Block (0-63). Values above 63 are guillotined.
+* **Flags (2 bytes):** Reserved (`0x0000`).
+* **Sequence ID (8 bytes):** 64-bit monotonic timestamp. `0` = auto-stamp by the engine's Hybrid Logical Clock.
 * **Payload (64 bytes):** Raw binary data.
 
 ### 2. The Internal Processing (Assembly Core)
-The Core uses `epoll` in edge-triggered mode. When a packet arrives:
-1.  **Direct Read:** `recvfrom` moves data directly into the Core's registers/stack.
-2.  **Instant Validation:** Assembly `cmp` instructions validate the magic header in CPU cycles, not milliseconds.
-3.  **Zero-Copy Write:** The payload is moved directly into a **Shared Memory (SHM)** segment at a calculated offset.
+The Core uses `epoll` in level-triggered mode. When a packet arrives:
+1.  **Direct Read:** `recvfrom` moves data directly into the Core's `.bss` buffer.
+2.  **Instant Validation:** Assembly `cmp` instructions validate size, magic, TTL, and block bounds in CPU cycles, not milliseconds.
+3.  **Lock-Free Ordering:** A `lock cmpxchg` CAS loop (`seq_guard`) rejects stale, duplicated, or poisoned sequence numbers *in registers* — Last-Write-Wins without a single lock.
+4.  **Auto-Stamp:** Primary frames sent with `seq_id = 0` receive a strictly monotonic `CLOCK_MONOTONIC` timestamp (`seq_clock`), with an anti-replay horizon that cannot be frozen by poisoned packets.
+5.  **Zero-Copy Write:** The payload is moved directly into a **Shared Memory (SHM)** segment at a calculated offset (`block_id << 6`).
 
 ### 3. The Consumer Interface (Shared Memory)
 Your high-level application (written in Go, C++, or Rust) maps the same SHM file. **It can read the latest data without a single network call or database query.**
@@ -107,15 +112,16 @@ The following ASCII diagram illustrates the path of a synchronization packet fro
 v
 [ Linux Kernel ] -> [ epoll_wait() ]
 |
-(Payload: 72b) <-----/
+(80-byte v2 frame) <-----/
 |
 v
 [ Concrete Core ]
 |
-|-- 1. Validate Size (72 bytes)
-|-- 2. Extract Block ID (8 bytes)
-|-- 3. Calculate Offset (ID << 6)
-|-- 4. Execute `rep movsb` (64 bytes)
+|-- 1. Validate Size / Magic / TTL / Block (registers)
+|-- 2. Sequence Guard: `lock cmpxchg` vs block_seq_table (LWW)
+|-- 3. Auto-Stamp: clock_gettime + HLC clamp (if seq_id == 0)
+|-- 4. Calculate Offset (block_id << 6)
+|-- 5. Execute `rep movsb` (64 bytes)
 |
 v
 [ /dev/shm/concrete.data ] <--- [ Other Microservices ]
@@ -125,13 +131,19 @@ v
 
 ## 🛠 Technical Specifications & Protocol
 
-### The 72-Byte Sync Packet
-Every incoming UDP packet must follow this exact structure. Any variation results in an immediate packet drop.
+### The 80-Byte Wire Protocol v2 Packet
+Every incoming UDP packet must follow this exact structure. Any variation results in an immediate packet drop — the CAS sequence guard additionally rejects anything that is not strictly fresher than the block's current state.
 
 | Offset | Field | Size | Description |
 | :--- | :--- | :--- | :--- |
-| **00** | **Block ID** | 8 Bytes | 64-bit Integer (Little-endian). Range: 0-63. |
-| **08** | **Payload** | 64 Bytes | Raw data to be synchronized into the target block. |
+| **00** | **Magic** | 4 Bytes | `"CONC"` (`0x434E4F43` little-endian). |
+| **04** | **TTL** | 1 Byte | Hop flag: `0x01` primary ingress, `0x00` internal replica. `> 1` rejected. |
+| **05** | **Block ID** | 1 Byte | Target block. Range 0-63 (`> 63` rejected). |
+| **06** | **Flags** | 2 Bytes | Reserved (`0x0000`). |
+| **08** | **Sequence ID** | 8 Bytes | 64-bit unsigned monotonic counter / nanosecond timestamp (little-endian). `0` = engine auto-stamps. |
+| **16** | **Payload** | 64 Bytes | Raw data written to SHM at `block_id * 64`. |
+
+**Ordering guarantees:** the per-block 64-bit sequence table lives in `.bss` (512 bytes, 8 cache lines) and is updated exclusively via `lock cmpxchg`. Any packet whose `seq_id` is `<= current` (delayed/duplicate) or beyond `current + CONCRETE_MAX_SEQ_JUMP` (poisoned future stamp) is dropped before touching Shared Memory.
 
 ### Memory Layout
 The Shared Memory region is a fixed 4KB slab, perfectly aligned for CPU cache efficiency.
@@ -151,6 +163,7 @@ Concrete bypasses `libc` and talks directly to the CPU using:
 * `sys_epoll_create1` & `sys_epoll_ctl`: Event notification setup.
 * `sys_epoll_wait`: The high-frequency event loop.
 * `sys_recvfrom`: Zero-copy network ingestion.
+* `sys_clock_gettime`: Raw monotonic timestamp for auto-stamped sequences (vDSO bypassed for auditability).
 * `sys_mmap`: Shared memory mapping.
 * `sys_write`: Minimalist logging to `stdout`.
 
@@ -218,6 +231,7 @@ Concrete is highly customizable through Environment Variables. This makes it a p
 | `CONCRETE_PORT` | `8080` | The base UDP port. The Agent listens for cluster syncs on this port, and opens `PORT + 1` (e.g., 8081) for local IPC triggers. |
 | `CONCRETE_SHM` | `/dev/shm/concrete.data` | The absolute path to the POSIX Shared Memory file. |
 | `CONCRETE_LOG` | `1` | Verbosity level. `0` = Silent (Max Performance), `1` = Info (Startup/Shutdown), `2` = Debug (Trace every delta/merge). |
+| `CONCRETE_MAX_SEQ_JUMP` | `60000000000` | Anti-replay horizon in nanoseconds. Incoming `seq_id` deltas beyond `current + jump` are dropped in registers, so a poisoned future stamp can never freeze a block. |
 
 ### Example `docker-compose.yml` snippet:
 
@@ -231,6 +245,8 @@ services:
 ```
 
 ---
+
+## 🧪 Testing & Quality Assurance
 
 ## 🧪 Testing & Quality Assurance
 
@@ -251,6 +267,25 @@ docker-compose up tester
 # Or run natively (Requires core running in background)
 sh scripts/test_functional.sh
 ```
+
+### 3. Unit Test Suite (Pure Modules)
+Every pure Assembly module (parsers, CAS guard) ships a standalone C unit test compiled in `/tmp` and executed in the foreground:
+```bash
+./tests/run_unit_tests.sh            # all suites
+./tests/run_unit_tests.sh src/sync   # filter by directory
+```
+
+### 4. Protocol & Ordering Integration Tests
+Python + `strace` harness covering the acceptance criteria of the active roadmap stories (frame guillotine, CAS ordering, auto-stamp, poison horizon, hot-path syscall audit):
+```bash
+python3 tests/unit/test_seq_ordering.py       # T1.1.1 LWW ordering
+python3 tests/unit/test_frame_v2_bounds.py    # T1.1.2 hostile frames
+python3 tests/unit/test_auto_stamp.py         # T1.2.1 HLC auto-stamp
+python3 tests/unit/test_poison_horizon.py     # T1.2.2 anti-replay
+./tests/sys/test_hotpath_syscalls.sh          # T1.1.3 zero-syscall audit
+./tests/sys/test_explicit_seq_bypass.sh       # T1.2.3 explicit-seq bypass
+```
+Each test launches its own `bin/concrete_core` as a short-lived child and cleans up via SIGTERM.
 
 ### 3. Security Audit (Protocol Fuzzing)
 This test spawns an isolated Docker container and attacks the UDP socket with malformed, truncated, and out-of-bounds packets to verify the x86_64 Core's resilience.
@@ -280,20 +315,29 @@ hexdump -C /dev/shm/concrete.data | head -n 20
 ---
 
 ## 🛠️ Project Structure
-* `src/`: x86_64 Assembly source code.
+* `src/`: x86_64 Assembly source code (top-level baseline modules + subsystem router `src/INDEX.md`).
+  * `src/sync/`: Wire Protocol v2 ordering — `seq_guard` (CAS LWW), `seq_clock` (HLC auto-stamp + anti-replay horizon), each with a ≤35-line ABI sidecar `.md`.
+  * `src/net/`: Boot-time DNS service discovery (RFC 1035 stack, Epic 2).
+* `tests/`: `run_unit_tests.sh` (pure-module C suites) + Python/strace integration harness per story.
 * `bin/`: Compiled ELF64 binaries.
 * `scripts/setup_shm.sh`: Environment and permission initializer.
 * `scripts/test_functional.sh`: Logic and boundary validation.
 * `scripts/security_fuzz.sh`: Docker-based vulnerability audit.
 * `scripts/bench.go`: High-performance Go-based stresser.
+* `ROADMAP.md`: Story-by-story technical backlog with live status board.
 
 ---
 
 ## 📈 Roadmap & Future Development
-- [ ] **Multi-Node Replication:** Forwarding packets to cluster peers.
-- [ ] **AES-NI Encryption:** On-the-fly decryption of payloads using hardware instructions.
-- [ ] **Prometheus Exporter:** A sidecar in ASM to export sync metrics via HTTP.
-- [ ] **Lock-Free Queue:** Implementing a ring buffer for high-burst handling.
+
+The full technical backlog (Epic 1 Wire Protocol v2 & Atomic Ordering, Epic 2 Autonomous DNS Peer Discovery, Epic 3 Zero-Blocking Mesh Replication, Epic 4 Cloud-Native Packaging) with a live status board lives in **[ROADMAP.md](ROADMAP.md)**.
+
+**Status snapshot:**
+- [x] **Baseline `v1.0.0`:** Single-node epoll fast-path + SHM slab.
+- [x] **Epic 1 — Wire Protocol v2 & Atomic Ordering:** 80-byte frame, hardware CAS sequence guard, HLC auto-stamp, anti-replay horizon.
+- [ ] **Epic 2 — Autonomous DNS Peer Discovery** (in progress).
+- [ ] **Epic 3 — Zero-Blocking Mesh Replication.**
+- [ ] **Epic 4 — Cloud-Native Packaging, Examples & DX.**
 
 ---
 

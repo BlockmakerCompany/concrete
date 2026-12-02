@@ -2,6 +2,7 @@
 %include "concrete.inc"
 
 extern _atoi
+extern seq_clock_init
 global init_env
 global addr_local, addr_remote, addr_dest
 global shm_path_ptr, current_log_level
@@ -10,6 +11,7 @@ section .data
     env_port_key db "CONCRETE_PORT", 0
     env_shm_key  db "CONCRETE_SHM", 0
     env_log_key  db "CONCRETE_LOG", 0
+    env_jump_key db "CONCRETE_MAX_SEQ_JUMP", 0
     shm_default  db "/dev/shm/concrete.data", 0
 
 section .bss
@@ -86,6 +88,19 @@ init_env:
     mov word [addr_local], 2
     mov word [addr_local + 2], ax
     mov dword [addr_local + 4], 0x0100007F
+
+    ; 4. Anti-replay horizon for the sequence clock (Story 1.2)
+    mov rdi, env_jump_key
+    call _get_env_internal
+    test rax, rax
+    jz .default_jump
+    mov rdi, rax
+    call _atoi
+    jmp .init_jump
+.default_jump:
+    xor edi, edi                    ; 0 => seq_clock applies the 60s default
+.init_jump:
+    call seq_clock_init
 
     ret
 
