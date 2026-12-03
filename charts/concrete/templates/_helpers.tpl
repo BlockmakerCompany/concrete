@@ -34,10 +34,18 @@ app.kubernetes.io/name: {{ include "concrete.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
-{{/* Headless mesh service FQDN used by CONCRETE_MESH_HOST */}}
+{{/* Headless mesh service FQDN used by CONCRETE_MESH_HOST.
+The engine sends absolute (dot-terminated) DNS queries, so bare short
+names would be NXDOMAIN outside the cluster zone — the chart must inject
+the full <svc>.<ns>.svc.cluster.local form (CoreDNS answers it with the
+Ready Pod IPs of the Headless Service). */}}
 {{- define "concrete.meshHost" -}}
 {{- $svc := printf "%s-mesh" (include "concrete.fullname" .) -}}
-{{- default $svc .Values.mesh.host -}}
+{{- if .Values.mesh.host -}}
+{{- .Values.mesh.host -}}
+{{- else -}}
+{{- printf "%s.%s.svc.cluster.local" $svc .Release.Namespace -}}
+{{- end -}}
 {{- end -}}
 
 {{/* Container security context; adds NET_BIND_SERVICE when port < 1024 */}}

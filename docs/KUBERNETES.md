@@ -36,10 +36,12 @@ helm install my-mesh charts/concrete --set mode=mesh --set replicaCount=3
 ## 2. Mode `mesh` — Distributed Shared Memory Cluster (default)
 
 The chart creates a **Headless Service** (`clusterIP: None`,
-`publishNotReadyAddresses: false`) named `<release>-mesh` and injects:
+`publishNotReadyAddresses: false`) named `<release>-mesh` and injects the
+**FQDN** into the engine (it sends absolute DNS queries, so CoreDNS needs
+the full cluster-zone name):
 
 ```
-CONCRETE_MESH_HOST=<release>-mesh.<ns>.svc... (short name resolves via search)
+CONCRETE_MESH_HOST=<release>-mesh.<namespace>.svc.cluster.local
 CONCRETE_DNS_INTERVAL=5
 ```
 

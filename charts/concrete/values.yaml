@@ -24,7 +24,7 @@ logLevel: 1 # 0 silent | 1 info | 2 debug (per-delta trace + mesh discovery)
 maxSeqJump: "60000000000" # anti-replay horizon (ns). >2^53 needs quoting.
 
 mesh:
-  host: "" # Headless Service name. Default: <fullname>-mesh
+  host: "" # Headless Service FQDN. Default: <fullname>-mesh.<ns>.svc.cluster.local
   interval: 5 # seconds between CoreDNS peer refreshes (first: 1ms after boot)
 
 # --- Networking --------------------------------------------------------------

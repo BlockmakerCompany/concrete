@@ -19,6 +19,13 @@ TAG="v2.0.0"
 log()  { echo "[helm-e2e] $*"; }
 fail() { echo "[helm-e2e] FAIL: $*" >&2; exit 1; }
 
+# kubectl: standalone binary if present, else microk8s' bundled client
+if command -v kubectl >/dev/null 2>&1; then
+    K=kubectl
+else
+    K="microk8s kubectl"
+fi
+
 cleanup() {
     helm uninstall "$RELEASE" >/dev/null 2>&1 || true
 }
@@ -67,16 +74,23 @@ helm install "$RELEASE" "$CHART" \
     --set logLevel=2 \
     --wait --timeout=180s || fail "helm install"
 
-PODS=$(kubectl get pods -l app.kubernetes.io/instance="$RELEASE" -o name)
-[ "$(echo "$PODS" | wc -l)" -eq 3 ] || fail "expected 3 pods"
+# Wait until exactly 3 Running pods (a previous run may leave Terminating
+# pods that still match the release label).
+for _ in $(seq 1 60); do
+    PODS=$($K get pods -l "app.kubernetes.io/instance=$RELEASE" \
+        --field-selector=status.phase=Running -o name)
+    [ "$(echo "$PODS" | grep -c .)" -eq 3 ] && break
+    sleep 1
+done
+[ "$(echo "$PODS" | grep -c .)" -eq 3 ] || fail "expected 3 Running pods"
 
 log "verifying peer discovery: every engine must report exactly 2 peers"
 for p in $PODS; do
     for _ in $(seq 1 30); do
-        kubectl logs "$p" -c concrete 2>/dev/null | grep -q 'MESH peers: 2$' && break
+        $K logs "$p" -c concrete 2>/dev/null | grep -q 'MESH peers: 2$' && break
         sleep 1
     done
-    kubectl logs "$p" -c concrete 2>/dev/null | grep -q 'MESH peers: 2$' \
+    $K logs "$p" -c concrete 2>/dev/null | grep -q 'MESH peers: 2$' \
         || fail "$p did not discover exactly 2 peers"
 done
 log "CoreDNS auto-discovery OK (2 peers per Pod, self filtered)"
@@ -84,7 +98,7 @@ log "CoreDNS auto-discovery OK (2 peers per Pod, self filtered)"
 log "firing primary frames into every Pod IP"
 # send to each Pod IP (pod network is routable from the host under flannel)
 for p in $PODS; do
-    IP=$(kubectl get "$p" -o jsonpath='{.status.podIP}')
+    IP=$($K get "$p" -o jsonpath='{.status.podIP}')
     python3 -c "
 import socket, struct
 f = b'CONC' + struct.pack('<BBH', 1, 7, 0) + struct.pack('<Q', 0) + b'K8S_CONVERGENCE'.ljust(64, b'\x00')
@@ -97,11 +111,11 @@ sleep 3
 log "verifying SHM SHA-256 convergence across all Pods"
 HASHES=""
 for p in $PODS; do
-    H=$(kubectl exec "$p" -c shm-debug -- sha256sum /dev/shm/concrete.data | awk '{print $1}')
+    H=$($K exec "$p" -c shm-debug -- sha256sum /dev/shm/concrete.data | awk '{print $1}')
     [ -n "$H" ] || fail "$p sha256 failed"
     HASHES="$HASHES $H"
 done
-UNIQUE=$(echo "$HASHES" | tr ' ' '\n' | sort -u | wc -l)
+UNIQUE=$(echo "$HASHES" | tr -s ' ' '\n' | sort -u | grep -c .)
 [ "$UNIQUE" -eq 1 ] || fail "SHA mismatch across pods:$HASHES"
 log "convergence OK: all 3 Pods share SHA-256 $HASHES"
 

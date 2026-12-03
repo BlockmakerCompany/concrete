@@ -6,7 +6,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ## 📊 Status Board
 
-> **Baseline (`v1.0.0`):** Single-node UDP ingestion, register-level magic validation, 64-block aligned `/dev/shm/concrete.data` mapping (`rep movsb`), and `FROM scratch` ("The Void") container deployment are **100% green** (`>480k PPS`, sub-3µs latency). **Epic 1** (Protocol v2 & Atomic Ordering), **Epic 2** (Native Autonomous DNS Peer Discovery) and **Epic 3** (Zero-Blocking Mesh Replication) are **✅ complete** — validated end-to-end by the chaos suite: concurrent multi-node floods converge byte-identically (sha256), netem reorder causes zero state regressions, split-brain heals with stale replay rejected, zero sendto amplification and sub-1MiB RSS under a 50k storm. **Epic 4** (Cloud-Native Packaging, Examples & Developer Experience) is in progress.
+> **Baseline (`v1.0.0`):** Single-node UDP ingestion, register-level magic validation, 64-block aligned `/dev/shm/concrete.data` mapping (`rep movsb`), and `FROM scratch` ("The Void") container deployment are **100% green** (`>480k PPS`, sub-3µs latency). **Epic 1** (Protocol v2 & Atomic Ordering), **Epic 2** (Native Autonomous DNS Peer Discovery) and **Epic 3** (Zero-Blocking Mesh Replication) are **✅ complete** — validated end-to-end by the chaos suite: concurrent multi-node floods converge byte-identically (sha256), netem reorder causes zero state regressions, split-brain heals with stale replay rejected, zero sendto amplification and sub-1MiB RSS under a 50k storm. **Epic 4** (Cloud-Native Packaging, Examples & Developer Experience) is **✅ complete** — runnable single-node/mesh examples with Go/Rust/Python zero-copy consumers (smoke suite green in <500 ms), Zero-Bloat Helm chart (mesh/daemonset/sidecar) validated end-to-end on a microk8s cluster with CoreDNS auto-discovery and 3-Pod SHA-256 convergence, and the full architecture/Kubernetes documentation suite with ≤35-line ABI sidecars for all 24 modules. **All backlog stories are done — v2.0.0 complete.**
 
 | Epic | Story | State | Target |
 |------|-------|-------|--------|
@@ -19,7 +19,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 | 3 · Zero-Blocking Mesh Replication | 3.1 TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) | ✅ Done | `v2.0.0` |
 | 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | ✅ Done | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.1 Runnable Docker Mesh & Consumer Reference Examples (`examples/`) | ✅ Done | `v2.0.0` |
-| 4 · Cloud-Native Packaging, Examples & DX | 4.2 Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) | 🔨 In Progress | `v2.0.0` |
+| 4 · Cloud-Native Packaging, Examples & DX | 4.2 Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) | ✅ Done | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.3 Architecture Deep-Dive, ABI Contracts & Production Documentation (`docs/`, `README.md`) | ✅ Done | `v2.0.0` |
 
 ---
@@ -700,7 +700,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ---
 
-### Story 4.2: Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) — 🔨 IN PROGRESS (2026-12-03: Phase 1 green, E2E pending microk8s access)
+### Story 4.2: Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) — ✅ DONE (2026-12-03)
 
 **Epic:** Epic 4: Cloud-Native Packaging, Examples & Developer Experience  
 **Estimate:** 5 Story Points  
@@ -741,6 +741,13 @@ This document outlines the epics and user stories required to evolve **Concrete*
 **T4.2.1 - Helm Chart Strict Lint & KinD Integration Test (`tests/k8s/test_helm_mesh.sh`)**
 - **Action:** Run `helm lint --strict charts/concrete`, render templates for `mesh` and `daemonset` modes, deploy a 3-replica release into a local KinD cluster, and verify 3-node UDP replication convergence across Pods.
 - **Assert:** `helm lint` passes cleanly and all 3 Kubernetes Pods converge on identical `/dev/shm/concrete.data` SHA-256 hashes.
+
+> **✅ Story 4.2 Implementation Notes (2026-12-03):**
+> - Chart `charts/concrete/` (Helm 3, apiVersion v2): three topologies via `values.yaml -> mode` — **mesh** (default: Deployment or `workloadKind: StatefulSet` + Headless Service `clusterIP: None` / `publishNotReadyAddresses: false`, optional ClusterIP ingest front door), **daemonset** (node-local `hostPath` at `/dev/shm/concrete`, `DirectoryOrCreate`) and **sidecar-snippet** (copy-paste Pod pairing the engine with an app container over `emptyDir: {medium: Memory, sizeLimit: 64Mi}`). Hardened "Void" securityContext enforced (`runAsNonRoot`, `runAsUser/Group: 65532`, `readOnlyRootFilesystem`, `drop: ["ALL"]`, `NET_BIND_SERVICE` added automatically when `port < 1024`), resources `8Mi/50m` requests · `16Mi/500m` limits, optional `debugSidecar` (busybox, shares the Pod IPC namespace) for `sha256sum` convergence audits.
+> - **E2E on a real cluster (microk8s, CoreDNS 1.13):** `tests/k8s/test_helm_mesh.sh` Phase 2 imports the image into containerd (`docker save | microk8s ctr import`), installs the 3-replica release with `--wait`, asserts every engine logs `MESH peers: 2` (self filtered), fires a primary frame into each Pod IP, and proves all 3 Pods converge on an **identical `/dev/shm/concrete.data` SHA-256** — ALL GREEN (lint + template + cluster phases).
+> - **FQDN lesson (engine design confirmation):** the engine sends *absolute* (dot-terminated) DNS queries, so bare short names are NXDOMAIN outside the cluster zone — Docker's embedded dnsmasq answers them, CoreDNS does not. The chart therefore injects the full `CONCRETE_MESH_HOST=<release>-mesh.<ns>.svc.cluster.local` FQDN (as the roadmap specified); validated live: first E2E attempt with the short name failed with CoreDNS `NXDOMAIN`, the FQDN converges immediately.
+> - Test-orchestration hardening: deterministic wait for exactly 3 `Running` pods (previous-run `Terminating` pods still match the release label), unique-hash comparison tolerant of the leading space, kubectl resolution falls back to `microk8s kubectl`.
+
 
 ---
 
