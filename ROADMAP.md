@@ -19,7 +19,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 | 3 · Zero-Blocking Mesh Replication | 3.1 TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) | ✅ Done | `v2.0.0` |
 | 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | ✅ Done | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.1 Runnable Docker Mesh & Consumer Reference Examples (`examples/`) | ✅ Done | `v2.0.0` |
-| 4 · Cloud-Native Packaging, Examples & DX | 4.2 Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) | ⬜ Planned | `v2.0.0` |
+| 4 · Cloud-Native Packaging, Examples & DX | 4.2 Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) | 🔨 In Progress | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.3 Architecture Deep-Dive, ABI Contracts & Production Documentation (`docs/`, `README.md`) | ✅ Done | `v2.0.0` |
 
 ---
@@ -700,7 +700,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ---
 
-### Story 4.2: Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) — ⬜ PLANNED
+### Story 4.2: Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) — 🔨 IN PROGRESS (2026-12-03: Phase 1 green, E2E pending microk8s access)
 
 **Epic:** Epic 4: Cloud-Native Packaging, Examples & Developer Experience  
 **Estimate:** 5 Story Points  
