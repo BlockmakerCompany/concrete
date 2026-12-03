@@ -20,7 +20,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 | 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | ✅ Done | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.1 Runnable Docker Mesh & Consumer Reference Examples (`examples/`) | ✅ Done | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.2 Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) | ⬜ Planned | `v2.0.0` |
-| 4 · Cloud-Native Packaging, Examples & DX | 4.3 Architecture Deep-Dive, ABI Contracts & Production Documentation (`docs/`, `README.md`) | ⬜ Planned | `v2.0.0` |
+| 4 · Cloud-Native Packaging, Examples & DX | 4.3 Architecture Deep-Dive, ABI Contracts & Production Documentation (`docs/`, `README.md`) | ✅ Done | `v2.0.0` |
 
 ---
 
@@ -744,7 +744,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ---
 
-### Story 4.3: Architecture Deep-Dive, ABI Contracts & Production Documentation (`docs/`, `README.md`) — ⬜ PLANNED
+### Story 4.3: Architecture Deep-Dive, ABI Contracts & Production Documentation (`docs/`, `README.md`) — ✅ DONE (2026-12-03)
 
 **Epic:** Epic 4: Cloud-Native Packaging, Examples & Developer Experience  
 **Estimate:** 3 Story Points  
@@ -784,3 +784,10 @@ This document outlines the epics and user stories required to evolve **Concrete*
 **T4.3.1 - Documentation & ABI Contract Linter (`tests/sys/test_docs_abi_lint.sh`)**
 - **Action:** Verify every `src/**/*.asm` has a paired `.md` file with `wc -l <= 35`, verify `docs/ARCHITECTURE.md` and `docs/KUBERNETES.md` exist and are non-empty, and validate all fenced YAML/shell snippets in `README.md`.
 - **Assert:** Zero missing ABI contracts, zero `.md` files exceeding 35 lines, and exit code `0`.
+
+> **✅ Story 4.3 Implementation Notes (2026-12-03):**
+> - **Docs suite:** `docs/ARCHITECTURE.md` — design principles (zero-heap, 2-syscall hot path, lock-free, non-blocking), Wire Protocol v2 byte table, full ASCII packet flow (guillotine → `seq_clock` HLC/horizon → `seq_guard` CAS → `rep movsb` → `mesh_relay` ttl 1→0), CAS loop listing, the RFC 1035 discovery state machine (tags 1/2/3/4, self-IP connect-probe trap, never-zero-peers rule), memory map and the full module map. `docs/KUBERNETES.md` — topology decision guide (mesh/daemonset/sidecar with latency characteristics), per-mode YAML snippets, "Void" security hardening rationale (no exec probes in `FROM scratch`), chart env matrix and the `CONCRETE_MAX_SEQ_JUMP` boot-skew caveat.
+> - **ABI sidecars completed:** 8 missing root contracts written (`concrete_env`, `concrete_net`, `concrete_shm`, `concrete_signals`, `concrete_sync`, `concrete_trigger`, `concrete_utils`, `concrete_main`) and `seq_clock.md` compressed from 41 → 35 lines — every `src/**/*.asm` (24 modules) now has a paired ≤35-line `.md`.
+> - **README.md:** v2.0.0 quickstart extended with `examples/send_frame.py`, the single-node sidecar and 3-node mesh compose walkthroughs and the `helm install` one-liner; fixed duplicated "Testing & QA" heading; added examples/k8s validation subsection; project structure now covers `examples/`, `charts/`, `docs/`, `tests/{chaos,sys,e2e,k8s}`; status snapshot marks Epic 4 complete.
+> - **Tests green:** `tests/sys/test_docs_abi_lint.sh` (T4.3.1): 24 ABI contracts all ≤35 lines, ARCHITECTURE/KUBERNETES present and non-empty, README fences balanced — exit 0.
+

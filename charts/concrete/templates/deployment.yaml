@@ -1,0 +1,38 @@
+{{/*
+Mesh topology workload: Deployment or StatefulSet (workloadKind).
+Replicas receive primary UDP frames (ttl=1), stamp them via the Hybrid
+Logical Clock, commit to their own /dev/shm/concrete.data and fan out
+ttl 1->0 to every peer discovered from the Headless Service via CoreDNS.
+*/}}
+{{- if eq .Values.mode "mesh" }}
+{{- if eq .Values.workloadKind "StatefulSet" }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "concrete.fullname" . }}
+  labels:
+    {{- include "concrete.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "concrete.fullname" . }}-mesh
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "concrete.selectorLabels" . | nindent 6 }}
+  template:
+    {{- include "concrete.podTemplate" . | trim | nindent 4 }}
+{{- else }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "concrete.fullname" . }}
+  labels:
+    {{- include "concrete.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "concrete.selectorLabels" . | nindent 6 }}
+  template:
+    {{- include "concrete.podTemplate" . | trim | nindent 4 }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,59 @@
+{{/*
+Sidecar topology: a self-contained, copy-pasteable Pod template pairing
+the Concrete engine with an application container over a shared
+emptyDir(medium: Memory) mounted at /dev/shm — the reference pattern for
+"your app, Concrete's data plane, zero network".
+*/}}
+{{- if eq .Values.mode "sidecar-snippet" }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "concrete.fullname" . }}-sidecar
+  labels:
+    {{- include "concrete.labels" . | nindent 4 }}
+spec:
+  {{- with .Values.podSecurityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  containers:
+    - name: concrete
+      image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      {{- with (include "concrete.securityContext" .) }}
+      securityContext:
+        {{- . | nindent 8 }}
+      {{- end }}
+      env:
+        {{- include "concrete.env" . | nindent 8 }}
+      ports:
+        {{- include "concrete.ports" . | nindent 8 }}
+      resources:
+        {{- toYaml .Values.resources | nindent 8 }}
+      volumeMounts:
+        - name: shm
+          mountPath: /dev/shm
+    # Replace with your application container: mmap /dev/shm/concrete.data
+    # (O_RDONLY, PROT_READ, MAP_SHARED) and read slots at block_id * 64.
+    - name: app
+      image: {{ .Values.sidecar.appImage | quote }}
+      command: ["sleep", "infinity"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+      volumeMounts:
+        - name: shm
+          mountPath: /dev/shm
+          readOnly: true
+  volumes:
+    - name: shm
+      emptyDir:
+        medium: Memory
+        sizeLimit: {{ .Values.shm.sizeLimit }}
+{{- end }}

@@ -183,6 +183,33 @@ docker run -d \
   -p 8080:8080/udp \
   --ipc="shareable" \
   blockmaker/concrete:latest
+
+# Write block 7 and read it back (zero network for the consumer!)
+python3 examples/send_frame.py 127.0.0.1 8080 7 "HELLO_CONCRETE"
+```
+
+### Single-node sidecar (Docker Compose)
+
+```bash
+cd examples/docker-standalone && docker compose up -d
+python3 ../send_frame.py 127.0.0.1 8080 7 "HELLO_CONCRETE"
+docker compose logs -f consumer      # -> BLOCK 7 = HELLO_CONCRETE
+```
+
+### 3-node DSM mesh (autonomous DNS discovery)
+
+```bash
+cd examples/docker-mesh && docker compose up -d
+python3 ../send_frame.py 127.0.0.1 18080 7 "MESH_EXAMPLE"
+docker compose logs -f consumer-1 consumer-2 consumer-3
+# all three print: BLOCK 7 = MESH_EXAMPLE
+```
+
+### Kubernetes (Helm)
+
+```bash
+helm install my-mesh charts/concrete --set mode=mesh --set replicaCount=3
+# Headless Service + CoreDNS auto-discovery; see docs/KUBERNETES.md
 ```
 
 ---
@@ -250,8 +277,6 @@ services:
 
 ## 🧪 Testing & Quality Assurance
 
-## 🧪 Testing & Quality Assurance
-
 Concrete includes a comprehensive suite to ensure protocol integrity, memory safety, and high-frequency stability.
 
 ### 1. Environment Preparation
@@ -289,6 +314,12 @@ python3 tests/unit/test_poison_horizon.py     # T1.2.2 anti-replay
 ```
 Each test launches its own `bin/concrete_core` as a short-lived child and cleans up via SIGTERM.
 
+### 4. Examples & Kubernetes Validation
+```bash
+./tests/e2e/test_examples_smoke.sh   # T4.1.1 boots both example stacks + 500ms consumer assertions
+./tests/k8s/test_helm_mesh.sh        # T4.2.1 helm lint --strict + template; E2E if a cluster is reachable
+```
+
 ### 3. Security Audit (Protocol Fuzzing)
 This test spawns an isolated Docker container and attacks the UDP socket with malformed, truncated, and out-of-bounds packets to verify the x86_64 Core's resilience.
 ```bash
@@ -318,9 +349,12 @@ hexdump -C /dev/shm/concrete.data | head -n 20
 
 ## 🛠️ Project Structure
 * `src/`: x86_64 Assembly source code (top-level baseline modules + subsystem router `src/INDEX.md`).
-  * `src/sync/`: Wire Protocol v2 ordering — `seq_guard` (CAS LWW), `seq_clock` (HLC auto-stamp + anti-replay horizon), each with a ≤35-line ABI sidecar `.md`.
+  * `src/sync/`: Wire Protocol v2 ordering + mesh relay (`seq_guard` CAS LWW, `seq_clock` HLC auto-stamp + horizon, `mesh_relay` TTL fan-out, `mesh_discovery/refresh/selfip/swap`), each with a ≤35-line ABI sidecar `.md`.
   * `src/net/`: Boot-time DNS service discovery (RFC 1035 stack, Epic 2).
-* `tests/`: `run_unit_tests.sh` (pure-module C suites) + Python/strace integration harness per story.
+* `examples/`: turnkey stacks — `docker-standalone/` (sidecar IPC), `docker-mesh/` (3-node DNS mesh), polyglot zero-copy consumers (`go/`, `rust/`, `python/`), `send_frame.py` producer.
+* `charts/concrete/`: Zero-Bloat Helm chart — Headless Mesh (default), DaemonSet and Sidecar topologies, hardened securityContext, 8Mi requests.
+* `docs/`: `ARCHITECTURE.md` (packet flow, CAS/HLC invariants, DNS state machine, memory map) and `KUBERNETES.md` (topology decision guide + hardening).
+* `tests/`: `run_unit_tests.sh` (pure-module C suites), Python/strace integration harness per story, `chaos/` (convergence + split-brain), `sys/` (syscall audits), `e2e/` (example smoke), `k8s/` (Helm lint + cluster E2E).
 * `bin/`: Compiled ELF64 binaries.
 * `scripts/setup_shm.sh`: Environment and permission initializer.
 * `scripts/test_functional.sh`: Logic and boundary validation.
@@ -339,7 +373,7 @@ The full technical backlog (Epic 1 Wire Protocol v2 & Atomic Ordering, Epic 2 Au
 - [x] **Epic 1 — Wire Protocol v2 & Atomic Ordering:** 80-byte frame, hardware CAS sequence guard, HLC auto-stamp, anti-replay horizon.
 - [x] **Epic 2 — Autonomous DNS Peer Discovery:** RFC 1035 stack, multi-A Headless extractor, timerfd refresh loop, zero-packet self-IP filtering (validated on 3-node Docker mesh + churn).
 - [x] **Epic 3 — Zero-Blocking Mesh Replication:** TTL-gated non-blocking fan-out relay, validated by the chaos suite (concurrent flood convergence, netem reorder, split-brain heal, storm bounds).
-- [ ] **Epic 4 — Cloud-Native Packaging, Examples & DX** (in progress).
+- [x] **Epic 4 — Cloud-Native Packaging, Examples & DX:** runnable examples + polyglot consumers, Zero-Bloat Helm chart (3 topologies), architecture/Kubernetes docs, ABI sidecar lint.
 
 ---
 
