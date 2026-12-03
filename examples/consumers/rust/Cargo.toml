@@ -1,0 +1,16 @@
+[package]
+name = "concrete-reader"
+version = "2.0.0"
+edition = "2021"
+description = "Zero-copy SHM reader for the Concrete UDP Sync Core"
+
+[[bin]]
+name = "concrete-reader"
+path = "src/main.rs"
+
+[dependencies]
+# none: the mmap contract is reached through direct libc bindings
+
+[profile.release]
+strip = true
+opt-level = "z"

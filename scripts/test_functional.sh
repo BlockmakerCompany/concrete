@@ -5,10 +5,11 @@
 # Force path to the directory where the script is located
 cd "$(dirname "$0")"
 
-# Project-relative paths
+# Project-relative paths (script lives in scripts/, project root is one up)
 SHM_FILE="/dev/shm/concrete.data"
 # Search for trigger in local bin or absolute /app/bin (Docker context)
 TRIGGER="./bin/concrete_trigger"
+[ ! -f "$TRIGGER" ] && TRIGGER="../bin/concrete_trigger"
 [ ! -f "$TRIGGER" ] && TRIGGER="/app/bin/concrete_trigger"
 
 echo "🧱 [CONCRETE] Starting Integrated Test Suite..."

@@ -7,6 +7,10 @@ global init_signals
 section .data
     msg_shutdown db "Concrete: SIGTERM received. Shutting down gracefully...", 10, 0
 
+; --- Signal ABI constants ---
+%define SA_RESTORER      0x04000000  ; Kernel requires a userspace trampoline
+%define SYS_RT_SIGRETURN 15
+
 section .bss
     ; sigaction structure (32 bytes in x86_64)
     ; void (*sa_handler)(int); (8 bytes)
@@ -23,8 +27,8 @@ section .text
 init_signals:
     ; Prepare sigaction structure
     mov qword [act], sig_handler      ; sa_handler points to our function
-    mov qword [act + 8], 0            ; sa_flags = 0
-    mov qword [act + 16], 0           ; sa_restorer = NULL
+    mov qword [act + 8], SA_RESTORER  ; sa_flags: restorer trampoline required
+    mov qword [act + 16], sig_restorer ; sa_restorer: returns via rt_sigreturn
     mov qword [act + 24], 0           ; sa_mask = 0 (no additional mask)
 
     ; Register SIGTERM (15)
@@ -44,6 +48,14 @@ init_signals:
     syscall
 
     ret
+
+; -----------------------------------------------------------------------------
+; sig_restorer: Trampoline the kernel jumps to when the handler returns.
+; Without it (SA_RESTORER unset) delivery ends in SIGSEGV.
+; -----------------------------------------------------------------------------
+sig_restorer:
+    mov eax, SYS_RT_SIGRETURN
+    syscall
 
 ; -----------------------------------------------------------------------------
 ; sig_handler: Executed when the signal arrives

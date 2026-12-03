@@ -1,4 +1,4 @@
-; src/concrete_trigger.asm - Utility to trigger synchronization (Secure)
+; src/concrete_trigger.asm - Utility to trigger synchronization (Wire v2)
 %include "concrete.inc"
 
 extern net_create_udp
@@ -17,13 +17,14 @@ section .data
         dq 0
 
     current_log_level dq 2          ; Fake a log level for utils
-    magic_header      db "CONCRETE" ; The Agent's master key
 
 section .bss
-    tx_buffer   resb 80             ; Increased to 80 bytes [Magic:8 | ID:8 | Payload:64]
+    tx_buffer   resb FRAME_SIZE     ; [MAGIC:4 | TTL:1 | ID:1 | FLAGS:2 | SEQ:8 | DATA:64]
     fd_sock     resq 1
 
 section .text
+
+DEFAULT ABS          ; Static non-PIE binary: absolute addressing is intended
 
 _start:
     pop rax             ; argc
@@ -36,18 +37,18 @@ _start:
     pop rsi             ; rsi = string ID
     call _atoi          ; rax = numeric ID
 
-    ; --- 2. Assemble Secure Packet ---
-    ; Write Magic Header at offset 0
-    mov rcx, [magic_header]
-    mov [tx_buffer], rcx
-
-    ; Write Block ID at offset 8
-    mov [tx_buffer + 8], rax
+    ; --- 2. Assemble v2 Frame ---
+    mov dword [tx_buffer], FRAME_MAGIC
+    mov byte [tx_buffer + FRAME_OFF_TTL], TTL_PRIMARY
+    mov byte [abs tx_buffer + FRAME_OFF_BLOCK], al
+    mov word [tx_buffer + FRAME_OFF_FLAGS], 0
+    ; seq_id = 0: the engine auto-stamps the monotonic sequence (seq_clock)
+    mov qword [tx_buffer + FRAME_OFF_SEQ], 0
 
     ; --- 3. Copy Payload at offset 16 ---
     pop rsi             ; rsi = pointer to MESSAGE (argv[2])
-    mov rdi, tx_buffer + 16
-    mov rcx, 64
+    mov rdi, tx_buffer + FRAME_OFF_PAYLOAD
+    mov rcx, BLOCK_SIZE
 .copy_msg:
     lodsb
     stosb
@@ -70,16 +71,16 @@ _start:
 
     mov rdi, rax        ; fd
     mov rsi, tx_buffer  ; buffer (80 bytes)
-    mov rdx, 80         ; length
+    mov rdx, FRAME_SIZE ; length
     mov rcx, addr_core  ; destination
     call net_send_udp
 
 .exit_ok:
-    mov rax, 60
+    mov rax, SYS_EXIT
     xor rdi, rdi
     syscall
 
 .exit_error:
-    mov rax, 60
+    mov rax, SYS_EXIT
     mov rdi, 1
     syscall

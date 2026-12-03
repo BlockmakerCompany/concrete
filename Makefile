@@ -2,7 +2,9 @@
 
 AS = nasm
 LD = ld
-ASFLAGS = -f elf64 -g -F dwarf
+# Static non-PIE binary: global label addressing is absolute by design, so the
+# implicit-absolute deprecation notice is silenced explicitly.
+ASFLAGS = -f elf64 -g -F dwarf -w-implicit-abs-deprecated
 LDFLAGS =
 
 SRC_DIR = src
@@ -18,7 +20,18 @@ CORE_OBJS = $(OBJ_DIR)/concrete_main.o \
             $(OBJ_DIR)/concrete_net.o \
             $(OBJ_DIR)/concrete_shm.o \
             $(OBJ_DIR)/concrete_sync.o \
-            $(OBJ_DIR)/concrete_utils.o
+            $(OBJ_DIR)/concrete_utils.o \
+            $(OBJ_DIR)/sync/seq_guard.o \
+            $(OBJ_DIR)/sync/seq_clock.o \
+            $(OBJ_DIR)/net/dns_nameserver.o \
+            $(OBJ_DIR)/net/resolv_conf.o \
+            $(OBJ_DIR)/net/dns_qname.o \
+            $(OBJ_DIR)/net/dns_mesh_parse.o \
+            $(OBJ_DIR)/sync/mesh_discovery.o \
+            $(OBJ_DIR)/sync/mesh_refresh.o \
+            $(OBJ_DIR)/sync/mesh_selfip.o \
+            $(OBJ_DIR)/sync/mesh_swap.o \
+            $(OBJ_DIR)/sync/mesh_relay.o
 
 # The Trigger (Wake-up injector)
 # We also include utils.o in case the trigger needs _print_str
@@ -36,7 +49,7 @@ all: directories $(TARGET_CORE) $(TARGET_TRIG)
 
 # Create directories if they do not exist
 directories:
-	@mkdir -p $(OBJ_DIR)
+	@mkdir -p $(OBJ_DIR)/sync $(OBJ_DIR)/net
 	@mkdir -p $(BIN_DIR)
 
 # --- Linking Rules ---

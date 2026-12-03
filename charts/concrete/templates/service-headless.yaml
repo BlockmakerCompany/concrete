@@ -1,0 +1,26 @@
+{{/*
+Headless Service for mesh mode (clusterIP: None). CoreDNS answers the
+engines' Type-A queries with every Ready Pod IP — this is the only wiring
+Concrete needs for autonomous peer discovery (publishNotReadyAddresses
+stays false so unready Pods never poison the peer table).
+*/}}
+{{- if eq .Values.mode "mesh" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "concrete.fullname" . }}-mesh
+  labels:
+    {{- include "concrete.labels" . | nindent 4 }}
+    app.kubernetes.io/service: mesh
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    {{- include "concrete.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: mesh
+      port: {{ .Values.port }}
+      targetPort: ingest
+      protocol: UDP
+{{- end }}

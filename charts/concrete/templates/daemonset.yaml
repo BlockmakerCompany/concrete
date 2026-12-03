@@ -1,0 +1,19 @@
+{{/*
+Node-local topology: one Concrete engine per worker node, mounting the
+host's tmpfs-backed /dev/shm/concrete so tenant Pods on the same node read
+shared state with zero network hops. DaemonSets do not use replicaCount.
+*/}}
+{{- if eq .Values.mode "daemonset" }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "concrete.fullname" . }}
+  labels:
+    {{- include "concrete.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "concrete.selectorLabels" . | nindent 6 }}
+  template:
+    {{- include "concrete.podTemplate" . | trim | nindent 4 }}
+{{- end }}

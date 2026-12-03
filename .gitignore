@@ -23,3 +23,10 @@ Thumbs.db
 # --- Docker & Logs ---
 *.log
 .docker_tmp/
+
+# --- Rust consumers ---
+target/
+Cargo.lock
+# --- Python ---
+__pycache__/
+*.pyc

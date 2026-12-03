@@ -1,0 +1,77 @@
+# tests/docker-compose.mesh.yml - Concrete mesh over Docker's embedded DNS
+# The shared network alias "concrete-mesh" makes Docker's resolver (127.0.0.11)
+# answer the engines' Type-A queries with every member container's IP, exactly
+# like a Kubernetes Headless Service behind CoreDNS.
+#
+# Profiles:
+#   (none)      - node1..3 + SHM inspector sidecars (discovery/relay tests)
+#   audit       - + tracer: strace-wrapped engine for syscall audits
+#   churn       - + node4 (joins mid-run for the churn test)
+x-node: &node
+  build:
+    context: ..
+    dockerfile: Dockerfile
+  image: blockmaker/concrete:mesh-test
+  ipc: shareable
+  environment: &node_env
+    - CONCRETE_MESH_HOST=concrete-mesh
+    - CONCRETE_DNS_INTERVAL=2
+    - CONCRETE_LOG=2
+  networks:
+    mesh:
+      aliases:
+        - concrete-mesh
+
+services:
+  # node1 publishes a host UDP entrypoint for external producers
+  node1:
+    <<: *node
+    ports:
+      - "18080:8080/udp"
+  node2: *node
+  node3: *node
+  node4:
+    <<: *node
+    profiles:
+      - churn
+
+  # SHM inspector sidecars: read each node's concrete.data via shared IPC
+  shm1:
+    image: alpine:latest
+    command: sleep infinity
+    ipc: "service:node1"
+    depends_on: [node1]
+  shm2:
+    image: alpine:latest
+    command: sleep infinity
+    ipc: "service:node2"
+    depends_on: [node2]
+  shm3:
+    image: alpine:latest
+    command: sleep infinity
+    ipc: "service:node3"
+    depends_on: [node3]
+
+  # strace-wrapped engine for the MSG_DONTWAIT / len=80 relay audit
+  tracer:
+    image: alpine:latest
+    entrypoint: ""
+    command: sh -c "apk add -q strace >/dev/null 2>&1 && exec strace -e trace=sendto -o /tmp/relay.trace /app/bin/concrete_core"
+    environment:
+      - CONCRETE_MESH_HOST=concrete-mesh
+      - CONCRETE_DNS_INTERVAL=2
+      - CONCRETE_LOG=0
+    volumes:
+      - ../bin:/app/bin:ro
+    ports:
+      - "18090:8080/udp"
+    networks:
+      mesh:
+        aliases:
+          - concrete-mesh
+    profiles:
+      - audit
+
+networks:
+  mesh:
+    name: concrete-mesh-test

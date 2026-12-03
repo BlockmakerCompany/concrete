@@ -1,0 +1,22 @@
+{{/*
+Optional ClusterIP service in front of the mesh for external UDP producers.
+Load-balanced ingestion across replicas (each engine re-broadcasts through
+the mesh, so any replica reach satisfies full-cluster convergence).
+*/}}
+{{- if and .Values.ingest.service.enabled (ne .Values.mode "sidecar-snippet") }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "concrete.fullname" . }}
+  labels:
+    {{- include "concrete.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.ingest.service.type }}
+  selector:
+    {{- include "concrete.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: ingest
+      port: {{ .Values.ingest.service.port }}
+      targetPort: ingest
+      protocol: UDP
+{{- end }}

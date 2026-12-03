@@ -1,0 +1,81 @@
+# charts/concrete/values.yaml — Zero-Bloat defaults
+#
+# Three deployment topologies (mode):
+#   mesh            Deployment/StatefulSet + Headless Service (DSM cluster)
+#   daemonset       one node-local engine per worker (host /dev/shm/concrete)
+#   sidecar-snippet documented Pod template pairing Concrete with a consumer
+#                   container over an emptyDir(Memory) /dev/shm
+
+# --- Topology ---------------------------------------------------------------
+mode: mesh # mesh | daemonset | sidecar-snippet
+
+replicaCount: 3 # mesh mode only
+workloadKind: Deployment # Deployment | StatefulSet (mesh mode only)
+
+# --- Image (FROM scratch, ~10 KB static binary) ------------------------------
+image:
+  repository: blockmaker/concrete
+  tag: "v2.0.0"
+  pullPolicy: IfNotPresent
+
+# --- Engine configuration (Wire Protocol v2) ---------------------------------
+port: 8080 # UDP ingestion (engine also listens on port+1 for local IPC)
+logLevel: 1 # 0 silent | 1 info | 2 debug (per-delta trace + mesh discovery)
+maxSeqJump: "60000000000" # anti-replay horizon (ns). >2^53 needs quoting.
+
+mesh:
+  host: "" # Headless Service FQDN. Default: <fullname>-mesh.<ns>.svc.cluster.local
+  interval: 5 # seconds between CoreDNS peer refreshes (first: 1ms after boot)
+
+# --- Networking --------------------------------------------------------------
+ingest:
+  service:
+    enabled: true # optional ClusterIP front door for UDP producers
+    type: ClusterIP
+    port: 8080
+
+# --- Shared Memory -----------------------------------------------------------
+shm:
+  sizeLimit: 64Mi # emptyDir(medium: Memory) at /dev/shm (mesh & sidecar)
+
+daemonset:
+  hostShmPath: /dev/shm/concrete # hostPath (tmpfs-backed) on each worker
+
+# --- Sidecar topology ----------------------------------------------------------
+sidecar:
+  appImage: busybox:1.36 # replace with your application image
+
+# --- Optional debug sidecar (exec sha256sum against /dev/shm) ----------------
+debugSidecar:
+  enabled: false
+  image: busybox:1.36
+
+# --- Hardened "Void" security context (enforced defaults) ---------------------
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+    # NET_BIND_SERVICE is added automatically when .Values.port < 1024
+
+podSecurityContext:
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+
+# --- Resources (bare-metal efficiency defaults) -------------------------------
+resources:
+  requests:
+    cpu: 50m
+    memory: 8Mi
+  limits:
+    cpu: 500m
+    memory: 16Mi
+
+# --- Scheduling ----------------------------------------------------------------
+nodeSelector: {}
+tolerations: []
+affinity: {}

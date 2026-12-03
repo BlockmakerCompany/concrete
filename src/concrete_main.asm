@@ -7,22 +7,31 @@ global ep_event, ep_events, rx_buffer, tx_buffer
 global msg_start, msg_local, msg_remote
 
 ; --- IMPORTS ---
-extern init_env, shm_init
-extern init_signals                ; <--- [NEW] Import the signal handler
+extern init_env, shm_init, init_signals, _die
 extern net_create_udp, net_bind_udp
 extern _log_info, _log_debug
 extern sync_handle_local, sync_handle_remote
-
-; Imported from concrete_env.asm
-extern addr_local, addr_remote, shm_path_ptr
+extern mesh_enabled, dns_nameserver_load      ; mesh boot gate (Story 2.1)
+extern mesh_discovery_init, mesh_timer_tick, mesh_dns_reply  ; Story 2.3
+extern addr_local, addr_remote, shm_path_ptr  ; concrete_env
 
 section .data
     msg_start   db "Concrete: Dynamic Epoll Core Started.", 10, 0
     msg_local   db "Concrete: LOCAL Event -> Delta sent to Cluster.", 10, 0
     msg_remote  db "Concrete: REMOTE Event -> Merge applied to RAM.", 10, 0
+    msg_dns_fail db "ERROR: DNS Nameserver load failed", 10, 0
+    DNS_FAIL_LEN equ $ - msg_dns_fail
+    msg_mesh_fail db "ERROR: Mesh discovery init failed", 10, 0
+    MESH_FAIL_LEN equ $ - msg_mesh_fail
+
+    ; {fd-variable pointer, dispatch tag} pairs for epoll registration
+    align 8
+    sock_table dq fd_local, TAG_LOCAL, fd_remote, TAG_REMOTE
+    sock_table_end equ $ - sock_table
+    bind_table dq addr_local, fd_local, addr_remote, fd_remote
+    bind_table_end equ $ - bind_table
 
 section .bss
-    ; Real buffers and file descriptors live here
     shm_ptr     resq 1
     fd_local    resq 1
     fd_remote   resq 1
@@ -36,63 +45,70 @@ section .text
     global _start
 
 _start:
-    ; 1. PREPARATION AND INITIALIZATION
-    mov rbp, rsp            ; Save stack pointer for init_env
-    call init_env           ; Processes CONCRETE_PORT, SHM, and LOG
+    mov rbp, rsp            ; stack anchor: init_env reads argc/envp from here
+    call init_env
 
-    ; --- [UPDATED] Activate Graceful Shutdown ---
-    call init_signals
+    call init_signals             ; graceful SIGTERM/SIGINT shutdown
+    cmp qword [mesh_enabled], 0     ; MESH GATE (2.1): standalone skips DNS
+    je .mesh_bypassed
+    call dns_nameserver_load        ; EAX = network-order IPv4 or 0
+    test eax, eax
+    jz .dns_fatal
+.mesh_bypassed:
 
-    ; 2. RESOURCES: Shared Memory
     mov rdi, [shm_path_ptr]
     mov rsi, SHM_SIZE
     call shm_init
     mov [shm_ptr], rax
 
-    ; 3. RESOURCES: Network (Sockets)
+    mov rbx, bind_table
+.bind_loop:
     call net_create_udp
-    mov [fd_local], rax
+    mov rcx, [rbx + 8]              ; fd variable to store into
+    mov [rcx], rax
     mov rdi, rax
-    mov rsi, addr_local
+    mov rsi, [rbx]                  ; sockaddr for this descriptor
     call net_bind_udp
+    add rbx, 16
+    lea rcx, [bind_table + bind_table_end]
+    cmp rbx, rcx
+    jb .bind_loop
 
-    call net_create_udp
-    mov [fd_remote], rax
-    mov rdi, rax
-    mov rsi, addr_remote
-    call net_bind_udp
-
-    ; 4. MULTIPLEXER SETUP (Epoll)
+    ; Epoll set + socket registration via the tag table
     mov rax, SYS_EPOLL_CREATE1
     xor rdi, rdi
     syscall
     mov [fd_epoll], rax
+    mov rbx, sock_table
+.register_sockets:
 
-    ; Add Local Socket (ID 1)
     mov dword [ep_event], EPOLLIN
-    mov qword [ep_event + 4], 1
+    mov rax, [rbx + 8]              ; dispatch tag for this descriptor
+    mov [ep_event + 4], rax
+    mov rdx, [rbx]                  ; pointer to the fd variable
+    mov rdx, [rdx]
     mov rax, SYS_EPOLL_CTL
     mov rdi, [fd_epoll]
     mov rsi, EPOLL_CTL_ADD
-    mov rdx, [fd_local]
     mov r10, ep_event
     syscall
-
-    ; Add Remote Socket (ID 2)
-    mov dword [ep_event], EPOLLIN
-    mov qword [ep_event + 4], 2
-    mov rax, SYS_EPOLL_CTL
-    mov rdi, [fd_epoll]
-    mov rsi, EPOLL_CTL_ADD
-    mov rdx, [fd_remote]
-    mov r10, ep_event
-    syscall
-
-    ; 5. STARTUP LOG
+    add rbx, 16
+    lea rcx, [sock_table + sock_table_end]
+    cmp rbx, rcx
+    jb .register_sockets
+    ; MESH PLANE (2.3): timerfd + DNS socket join the epoll set
+    cmp qword [mesh_enabled], 0
+    je .mesh_plane_off
+    mov rax, [rbp]                  ; argc (rbp still anchors the stack)
+    lea rdi, [rbp + 8 + rax*8 + 8]  ; envp[] base
+    mov rsi, [fd_epoll]             ; master epoll for dns registrations
+    call mesh_discovery_init
+    test eax, eax
+    js .mesh_fatal
+.mesh_plane_off:
     mov rsi, msg_start
     call _log_info
 
-    ; 6. INFINITE EVENT LOOP
 .epoll_loop:
     mov rax, SYS_EPOLL_WAIT
     mov rdi, [fd_epoll]
@@ -103,19 +119,34 @@ _start:
 
     test rax, rax
     js .epoll_loop
-
-    ; Dispatcher based on event ID
-    mov rcx, [ep_events + 4]
-    cmp rcx, 1
+    mov rcx, [ep_events + 4]        ; dispatcher: epoll_data.u64 tag
+    cmp rcx, TAG_LOCAL
     je .call_local
-    cmp rcx, 2
+    cmp rcx, TAG_REMOTE
     je .call_remote
+    cmp rcx, TAG_DNS_TIMER
+    je .call_dns_timer
+    cmp rcx, TAG_DNS_UDP
+    je .call_dns_reply
     jmp .epoll_loop
-
 .call_local:
     call sync_handle_local
     jmp .epoll_loop
-
 .call_remote:
     call sync_handle_remote
     jmp .epoll_loop
+.call_dns_timer:
+    call mesh_timer_tick
+    jmp .epoll_loop
+.call_dns_reply:
+    call mesh_dns_reply
+    jmp .epoll_loop
+
+.mesh_fatal:
+    mov rsi, msg_mesh_fail
+    mov rdx, MESH_FAIL_LEN
+    call _die
+.dns_fatal:
+    mov rsi, msg_dns_fail
+    mov rdx, DNS_FAIL_LEN
+    call _die

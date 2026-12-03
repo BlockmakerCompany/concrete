@@ -1,0 +1,74 @@
+# examples/docker-mesh/docker-compose.yml
+#
+# 3-node Concrete DSM cluster. Every node shares the network alias
+# "concrete-mesh", so Docker's embedded DNS (127.0.0.11) answers the
+# engines' Type-A queries with all 3 container IPs — exactly like a
+# Kubernetes Headless Service behind CoreDNS. A frame written to any
+# single node is auto-stamped (seq_id=0 -> HLC) and fanned out with
+# ttl 1 -> 0 to every discovered peer (non-blocking, MSG_DONTWAIT).
+#
+# Run:
+#   docker compose up -d
+#   python3 ../send_frame.py 127.0.0.1 18080 7 "MESH_EXAMPLE"
+#   docker compose logs -f consumer-1 consumer-2 consumer-3
+#     -> all three print: BLOCK 7 = MESH_EXAMPLE
+#
+# The image tag blockmaker/concrete:v2.0.0 pulls from Docker Hub when
+# published; until then it builds the FROM scratch image locally.
+
+x-node: &node
+  image: blockmaker/concrete:v2.0.0
+  build:
+    context: ../..
+    dockerfile: Dockerfile
+  ipc: "shareable"
+  environment:
+    - CONCRETE_PORT=8080
+    - CONCRETE_MESH_HOST=concrete-mesh
+    - CONCRETE_DNS_INTERVAL=2
+    - CONCRETE_LOG=2
+  networks:
+    mesh:
+      aliases:
+        - concrete-mesh
+
+x-consumer: &consumer
+  image: python:3-alpine
+  volumes:
+    - ../consumers/python/reader.py:/app/reader.py:ro
+  command: python3 -u /app/reader.py --interval-ms 20
+
+services:
+  concrete-node-1:
+    <<: *node
+    ports:
+      - "18080:8080/udp" # host entrypoint for external producers
+
+  concrete-node-2:
+    <<: *node
+
+  concrete-node-3:
+    <<: *node
+
+  # Read-only SHM consumers, one per node (ipc namespace sharing)
+  consumer-1:
+    <<: *consumer
+    depends_on:
+      - concrete-node-1
+    ipc: "service:concrete-node-1"
+
+  consumer-2:
+    <<: *consumer
+    depends_on:
+      - concrete-node-2
+    ipc: "service:concrete-node-2"
+
+  consumer-3:
+    <<: *consumer
+    depends_on:
+      - concrete-node-3
+    ipc: "service:concrete-node-3"
+
+networks:
+  mesh:
+    name: concrete-mesh-example

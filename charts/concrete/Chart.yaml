@@ -1,0 +1,25 @@
+apiVersion: v2
+name: concrete
+description: >-
+  Concrete — ultra-low latency Distributed Shared Memory (DSM) engine written
+  in pure x86_64 Assembly. 10 KB static binary, zero libc, ~480k PPS UDP
+  ingestion into a 4 KB shared-memory slab with lock-free Last-Write-Wins
+  ordering and autonomous Headless-Service peer discovery.
+type: application
+version: 2.0.0
+appVersion: "v2.0.0"
+kubeVersion: ">=1.20.0-0"
+home: https://github.com/blockmaker/concrete
+icon: https://hub.docker.com/r/blockmaker/concrete
+keywords:
+  - shared-memory
+  - udp
+  - dsm
+  - assembly
+  - low-latency
+  - mesh
+maintainers:
+  - name: BlockMaker S.R.L.
+    email: fernando.mancuso@blockmaker.net
+sources:
+  - https://github.com/blockmaker/concrete

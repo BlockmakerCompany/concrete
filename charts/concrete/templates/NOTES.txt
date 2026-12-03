@@ -1,0 +1,36 @@
+Concrete {{ .Chart.AppVersion }} deployed in "{{ .Values.mode }}" mode.
+
+{{- if eq .Values.mode "mesh" }}
+
+Distributed Shared Memory cluster:
+  Headless service : {{ include "concrete.fullname" . }}-mesh (clusterIP: None)
+  Mesh host (CoreDNS): {{ include "concrete.meshHost" . }}
+  Replicas         : {{ .Values.replicaCount }} ({{ .Values.workloadKind }})
+
+Send a primary frame to any replica (auto-stamped, replicated ttl 1->0):
+  POD=$(kubectl get pods -l app.kubernetes.io/instance={{ .Release.Name }} \
+        -o jsonpath='{.items[0].status.podIP}')
+  python3 - <<'EOF'
+import socket, struct
+f = b"CONC" + struct.pack("<BBH", 1, 7, 0) + struct.pack("<Q", 0) + b"HELLO".ljust(64, b"\x00")
+socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(f, ("{{ "$POD" }}", {{ .Values.port }}))
+EOF
+
+Verify convergence (with debugSidecar.enabled=true):
+  for p in $(kubectl get pods -l app.kubernetes.io/instance={{ .Release.Name }} -o name); do
+    kubectl exec "$p" -c shm-debug -- sha256sum /dev/shm/concrete.data
+  done
+{{- else if eq .Values.mode "daemonset" }}
+
+One engine per node mounting {{ .Values.daemonset.hostShmPath }}.
+Tenant Pods on the same node can map it read-only (block_id * 64).
+
+Get node engines:
+  kubectl get ds {{ include "concrete.fullname" . }} -o wide
+{{- else }}
+
+Sidecar Pod template rendered at:
+  kubectl get pod {{ include "concrete.fullname" . }}-sidecar
+Replace the "app" container with your application image and mmap
+/dev/shm/concrete.data (O_RDONLY, PROT_READ, MAP_SHARED).
+{{- end }}
