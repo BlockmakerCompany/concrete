@@ -18,7 +18,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 | 2 · Autonomous DNS Peer Discovery | 2.3 Non-Blocking `timerfd` Refresh & Self-IP Loopback Guard (`mesh_discovery.asm`) | ✅ Done | `v2.0.0` |
 | 3 · Zero-Blocking Mesh Replication | 3.1 TTL-Gated `sys_sendto` Fan-Out Relay (`mesh_relay.asm`) | ✅ Done | `v2.0.0` |
 | 3 · Zero-Blocking Mesh Replication | 3.2 Split-Brain & Network Partition Chaos Suite (`tests/chaos/test_mesh_chaos.py`) | ✅ Done | `v2.0.0` |
-| 4 · Cloud-Native Packaging, Examples & DX | 4.1 Runnable Docker Mesh & Consumer Reference Examples (`examples/`) | 🔨 In Progress | `v2.0.0` |
+| 4 · Cloud-Native Packaging, Examples & DX | 4.1 Runnable Docker Mesh & Consumer Reference Examples (`examples/`) | ✅ Done | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.2 Zero-Bloat Kubernetes Helm Chart (`charts/concrete/`) | ⬜ Planned | `v2.0.0` |
 | 4 · Cloud-Native Packaging, Examples & DX | 4.3 Architecture Deep-Dive, ABI Contracts & Production Documentation (`docs/`, `README.md`) | ⬜ Planned | `v2.0.0` |
 
@@ -652,7 +652,7 @@ This document outlines the epics and user stories required to evolve **Concrete*
 
 ---
 
-### Story 4.1: Runnable Docker Mesh & Consumer Reference Examples (`examples/`) — ⬜ PLANNED
+### Story 4.1: Runnable Docker Mesh & Consumer Reference Examples (`examples/`) — ✅ DONE (2026-12-03)
 
 **Epic:** Epic 4: Cloud-Native Packaging, Examples & Developer Experience  
 **Estimate:** 3 Story Points  
@@ -690,6 +690,13 @@ This document outlines the epics and user stories required to evolve **Concrete*
 **T4.1.1 - Automated Example Smoke Test (`tests/e2e/test_examples_smoke.sh`)**
 - **Action:** Execute `docker compose -f examples/docker-mesh/docker-compose.yml up -d`, fire a primary UDP packet into `node-1`, and assert stdout from `node-2` and `node-3` consumer containers within 500ms, followed by `docker compose down -v`.
 - **Assert:** Exit code `0` and exact payload match across all 3 mesh nodes.
+
+> **✅ Story 4.1 Implementation Notes (2026-12-03):**
+> - New tree under `examples/`: `docker-standalone/docker-compose.yml` (engine + Python consumer sidecar via `ipc: "service:concrete"`, host port 8080/udp), `docker-mesh/docker-compose.yml` (3 engines sharing the `concrete-mesh` network alias, `CONCRETE_DNS_INTERVAL=2`, `CONCRETE_LOG=2` so discovery is observable, consumers on `consumer-1..3`), `examples/README.md` quickstart and `examples/send_frame.py` (minimal Wire Protocol v2 producer: `CONC` magic, `ttl=1`, `seq_id=0` auto-stamp, payload padded to 64).
+> - Polyglot zero-copy consumers under `examples/consumers/`, all honoring the O_RDONLY + `mmap(PROT_READ, MAP_SHARED)` + 64-byte slot contract with no locks and no writes: **Python** (`reader.py`, stdlib `mmap` + raw `open`), **Go** (`reader.go`, stdlib `syscall.Mmap` only) and **Rust** (`Cargo.toml` + `src/main.rs`, **zero external crates** — direct `extern "C"` mmap bindings on top of `std::fs::File` O_RDONLY). Rust learned the 2021+ `invalid_runtime_symbol_definitions` lint en route: declaring `extern "C" fn open` collides with glibc's variadic `open`, so the fd comes from `std::fs` instead.
+> - Image strategy: stacks reference `blockmaker/concrete:v2.0.0` (tag not yet on Docker Hub — only `latest`/`1.0.0`, pre-v2) with a local `build:` fallback, so `docker compose up` auto-builds the `FROM scratch` image until the official tag is published.
+> - **Tests green:** `tests/e2e/test_examples_smoke.sh` (T4.1.1): deterministic readiness gate (`MESH peers: 2` on all 3 engines after self/loopback filtering), then mesh consumer-2 **and** consumer-3 print `BLOCK 7 = MESH_EXAMPLE_42` within the 500 ms budget each, followed by the standalone stack asserting the sidecar consumer within 500 ms; deterministic `down -v --remove-orphans` both as a preventive sweep and in the `EXIT` trap. Debug lesson: an orphaned previous stack on the same network alias poisons peer discovery (engines counted ghost peers and fanned out into the void) — always sweep before boot.
+
 
 ---
 

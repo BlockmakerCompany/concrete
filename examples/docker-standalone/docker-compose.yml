@@ -1,0 +1,36 @@
+# examples/docker-standalone/docker-compose.yml
+#
+# Single-node Concrete: the Assembly engine ingests UDP frames on port
+# 8080 and exposes /dev/shm/concrete.data through a shared IPC namespace.
+# The consumer sidecar maps the same 4 KB slab read-only (zero-copy).
+#
+# Run:
+#   docker compose up -d
+#   python3 ../send_frame.py 127.0.0.1 8080 7 "HELLO_CONCRETE"
+#   docker compose logs -f consumer    # -> BLOCK 7 = HELLO_CONCRETE
+#
+# The image tag blockmaker/concrete:v2.0.0 pulls from Docker Hub when
+# published; until then it builds the FROM scratch image locally.
+
+services:
+  concrete:
+    image: blockmaker/concrete:v2.0.0
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    ipc: "shareable"
+    environment:
+      - CONCRETE_PORT=8080
+      - CONCRETE_LOG=1
+    ports:
+      - "8080:8080/udp"
+      - "8081:8081/udp"
+
+  consumer:
+    image: python:3-alpine
+    depends_on:
+      - concrete
+    ipc: "service:concrete" # shares /dev/shm with the engine
+    volumes:
+      - ../consumers/python/reader.py:/app/reader.py:ro
+    command: python3 -u /app/reader.py --interval-ms 20
