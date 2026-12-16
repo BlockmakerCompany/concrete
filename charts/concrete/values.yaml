@@ -19,7 +19,8 @@ image:
   pullPolicy: IfNotPresent
 
 # --- Engine configuration (Wire Protocol v2) ---------------------------------
-port: 8080 # UDP ingestion (engine also listens on port+1 for local IPC)
+port: 8080 # UDP ingestion; engine also binds 127.0.0.1:port+1 (derived).
+           # Co-locating with services on :8080/:8081? Use a free pair, e.g. 9090 (9090/9091).
 logLevel: 1 # 0 silent | 1 info | 2 debug (per-delta trace + mesh discovery)
 maxSeqJump: "60000000000" # anti-replay horizon (ns). >2^53 needs quoting.
 
@@ -30,7 +31,8 @@ mesh:
 # --- Networking --------------------------------------------------------------
 ingest:
   service:
-    enabled: true # optional ClusterIP front door for UDP producers
+    enabled: true # optional ClusterIP front door for UDP producers (mesh mode only;
+                  # daemonset engines are standalone per node, no shared state)
     type: ClusterIP
     port: 8080
 
@@ -39,7 +41,10 @@ shm:
   sizeLimit: 64Mi # emptyDir(medium: Memory) at /dev/shm (mesh & sidecar)
 
 daemonset:
-  hostShmPath: /dev/shm/concrete # hostPath (tmpfs-backed) on each worker
+  # hostPath (tmpfs-backed) on each worker. hostPath ignores fsGroup, and the
+  # engine runs as UID 65532, so pre-create it writable by that UID on every
+  # node: install -d -m 0777 /dev/shm/concrete
+  hostShmPath: /dev/shm/concrete
 
 # --- Sidecar topology ----------------------------------------------------------
 sidecar:

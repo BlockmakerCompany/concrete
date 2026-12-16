@@ -50,7 +50,7 @@ spec:
       volumeMounts:
         - name: shm
           mountPath: /dev/shm
-          readOnly: true
+          readOnly: true   # drop readOnly + wake PORT+1 for a local producer
   volumes:
     - name: shm
       emptyDir:

@@ -19,10 +19,11 @@
 ## Globals Exported (shared state)
 - `shm_ptr` — mapped slab base. `fd_local` (PORT+1 IPC), `fd_remote`
   (PORT UDP), `fd_epoll` — descriptor trio.
-- `ep_event`, `ep_events[4]` — epoll event scratch; `rx_buffer`, `tx_buffer`
-  — 80-byte frame scratch (`.bss`, align 64).
+- `ep_event`, `ep_events` (16 B each) — epoll event scratch;
+  `rx_buffer` (1024 B), `tx_buffer` (80 B) — frame scratch (`.bss`).
 
 ## Dispatch
-- `epoll_data.u64` tags: 1 = DATA_UDP (`sync_handle_remote`), 2 = IPC
-  trigger (`sync_handle_local`), 3 = DNS_UDP reply, 4 = DNS_TIMER tick.
+- `epoll_data.u64` tags: 1 = IPC trigger `fd_local` (`sync_handle_local`),
+  2 = DATA_UDP `fd_remote` (`sync_handle_remote`), 3 = DNS timer tick,
+  4 = DNS UDP reply.
 - Standalone mode registers exactly tags 1/2 — zero mesh syscalls.

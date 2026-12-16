@@ -2,8 +2,10 @@
 Optional ClusterIP service in front of the mesh for external UDP producers.
 Load-balanced ingestion across replicas (each engine re-broadcasts through
 the mesh, so any replica reach satisfies full-cluster convergence).
+Mesh mode only: daemonset engines are standalone per node, so balancing
+producers across them would split node-local state.
 */}}
-{{- if and .Values.ingest.service.enabled (ne .Values.mode "sidecar-snippet") }}
+{{- if and .Values.ingest.service.enabled (eq .Values.mode "mesh") }}
 apiVersion: v1
 kind: Service
 metadata:

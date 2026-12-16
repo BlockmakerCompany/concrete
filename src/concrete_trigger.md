@@ -1,15 +1,15 @@
 # `concrete_trigger.asm` — ABI Contract
 - **Subsystem:** `src` (root) | **Type:** Standalone binary (`_start`, no libc)
-- **Purpose:** Producer CLI that injects a Wire Protocol v2 primary frame
-  into the local engine — via the SHM dirty bit (UDP 8081 wake-up) and/or a
-  direct UDP datagram — so external state can be written without the mesh.
+- **Purpose:** Diagnostic CLI that injects a Wire Protocol v2 primary frame
+  as a direct UDP datagram to the mesh-ingestion socket. It does **not** use
+  the `PORT+1` dirty-bitmap wake-up.
 
 ## Interface (System V AMD64 ABI — process entry)
 - **`_start`**
   - Inputs: stack `argc/argv`; usage `concrete_trigger <block_id 0..63> "<message>"`.
   - Behavior: builds the 80-byte frame (`magic CONC`, `ttl=1`,
     `block_id`, `flags=0`, `seq_id=0` → engine auto-stamp, payload padded
-    with NULs to 64) and sends it to `127.0.0.1:CONCRETE_PORT` (default 8080).
+    with NULs to 64) and sends it to `127.0.0.1:8080` (hardcoded).
   - Outputs: process exit code `0` on success, `1` on bad usage or sendto
     failure (STDERR message).
   - Clobbers: everything (process exit).

@@ -12,7 +12,7 @@
 | Principle | Enforcement |
 |---|---|
 | **Zero heap at runtime** | No `sys_brk`/`sys_mmap`-alloc after boot; all state lives in statically sized `.bss` slabs (kernel zero-fill) |
-| **Deterministic hot path** | Exactly 2 syscalls per packet on the ingestion loop (`epoll_wait` + `recvfrom`); everything else happens in registers |
+| **Deterministic hot path** | Down to 1–2 syscalls per packet on the replica/explicit-seq ingestion path (`epoll_wait`, amortized over a burst, + `recvfrom`); auto-stamp adds `clock_gettime`, primary mesh ingress adds one non-blocking `sendto` per peer |
 | **Lock-free concurrency** | Single-threaded `epoll` loop + hardware atomics (`lock cmpxchg`, `lock xadd`, `lock inc`) — no `futex`, no mutexes |
 | **Register-level bounds** | Size, magic, TTL and block-id validation happens in CPU registers before any memory write |
 | **Zero-blocking networking** | Every socket is `O_NONBLOCK`; mesh fan-out uses `MSG_DONTWAIT`; backpressure is a counter increment, never a sleep |
@@ -24,18 +24,22 @@
 ```text
 offset  size  field        notes
 ------  ----  -----------  ------------------------------------------------
-0x00    4B    magic        "CONC" — LE dword 0x434E4F43 (register compare)
+0x00    4B    magic        "CONC" — wire bytes 43 4F 4E 43, LE dword
+                          0x434E4F43 (register compare; not 0x434F4E43)
 0x04    1B    ttl          1 = primary ingress (fan-out eligible)
                            0 = internal replica (local SHM write only, never re-relayed)
 0x05    1B    block_id     0..63 ( > 63 guillotined in registers)
-0x06    2B    flags        reserved 0x0000
+0x06    2B    flags        reserved (0x0000 recommended); ignored on RX,
+                          preserved verbatim across TTL 1 -> 0 relay
 0x08    8B    seq_id       64-bit LE Hybrid Logical Clock stamp.
                            0 on a ttl=1 frame => engine auto-stamps.
 0x10    64B   payload      copied verbatim to SHM offset block_id << 6
 ```
 
-The 80-byte frame fits 1¼ cache lines; the RX buffer and the 64-byte payload
-slot are `align 64` so `rep movsb` moves full cache lines.
+The 80-byte frame spans 1¼ cache lines. The RX buffer is 64-byte aligned, so
+the payload at `+0x10` is 16-byte aligned (it crosses a cache-line boundary at
+payload byte 48); the destination SHM slot (`block_id << 6`) is 64-byte aligned,
+so ERMS `rep movsb` writes exactly one cache line in `/dev/shm/concrete.data`.
 
 ---
 
@@ -46,12 +50,13 @@ slot are `align 64` so `rep movsb` moves full cache lines.
                        │
                        ▼
         ┌─────────────────────────────────┐
-        │  epoll_wait (level-triggered)   │  tags: 1=DATA_UDP 3=DNS_UDP 4=DNS_TIMER
+        │  epoll_wait (level-triggered)   │  tags: 1=LOCAL trigger 2=REMOTE mesh
+        │                                 │        3=DNS timer    4=DNS UDP
         └───────────────┬─────────────────┘
                         ▼
-        ┌─────────────────────────────────┐
-        │ recvfrom → rx_buf (.bss, 80B)   │   syscall #45
-        └───────────────┬─────────────────┘
+        ┌──────────────────────────────────────┐
+        │ recvfrom → rx_buffer (.bss, 1024B)   │   syscall #45
+        └───────────────┬──────────────────────┘
                         ▼
         ┌─────────────────────────────────┐
         │ REGISTER GUILLOTINE             │   size==80? magic==CONC?
@@ -90,8 +95,11 @@ slot are `align 64` so `rep movsb` moves full cache lines.
 
 Every block has one 64-bit sequence slot (`block_seq_table`, 64 × 8 B =
 512 B = 8 cache lines, `.bss align 64`). A write is accepted **iff**
-`incoming > current` and `incoming <= current + CONCRETE_MAX_SEQ_JUMP`
-(default 60 s in nanoseconds). The CAS retry loop:
+`incoming > current`; an explicit non-zero sequence must additionally satisfy
+`incoming <= current + CONCRETE_MAX_SEQ_JUMP` **when `current > 0`** (default
+60 s in nanoseconds; a fresh block accepts any explicit sequence as baseline).
+Auto-stamped frames (`seq_id = 0`, `TTL = 1`) are HLC-clamped to
+`max(now, current + 1)` and bypass the horizon check. The CAS retry loop:
 
 ```nasm
 .cas_retry:
@@ -130,17 +138,17 @@ standalone mode       dns_nameserver_load  ← /etc/resolv.conf (once)
                            ▼
         ┌───────────────────────────────────────┐
         │ epoll descriptors (single loop):      │
-        │  tag 1  udp_fd       DATA_UDP   RX    │
-        │  tag 2  trigger_fd   IPC        RX    │
+        │  tag 1  fd_local     IPC trigger RX   │  127.0.0.1:PORT+1 (dirty map)
+        │  tag 2  fd_remote    DATA_UDP  RX    │  0.0.0.0:PORT (Wire v2)
         │  tag 3  dns_timer_fd TIMER      RX    │  timerfd interval (5s def.)
-        │  tag 4  dns_fd       DNS_UDP    RX    │  SOCK_NONBLOCK|EPOLLLT-free
+        │  tag 4  dns_fd       DNS_UDP    RX    │  SOCK_NONBLOCK
         └───────────────────────────────────────┘
 
-timer tick (tag 4):
+timer tick (tag 3):
   read(expiry counter) → getrandom(TXID,2) → dns_build_query(host) →
   sendto(dns_fd, MSG_DONTWAIT)                       ; never blocks
 
-dns reply (tag 3):
+dns reply (tag 4):
   recvfrom → dns_parse_mesh_peers(buf,len,txid,&staging,port_be)
   │ malformed / TXID mismatch → keep previous table (never zero peers)
   ▼
@@ -161,13 +169,17 @@ before touching SHM, so replaying an old state is a no-op.
 ```text
 /dev/shm/concrete.data  (4096 bytes, mmap MAP_SHARED at boot)
 
-0x0000  Block 0    64B   ┐
-0x0040  Block 1    64B   │
-  ...                    │  64 blocks — application slot = block_id << 6
-0x1FC0  Block 63   64B   ┘
+0x0000  Block 0    64B   ── engine control metadata (RESERVED):
+                           0x0000..0x0003  OFFSET_SEM    (legacy, unused)
+                           0x0008..0x000F  OFFSET_DIRTY  (64-bit dirty map,
+                                                         PORT+1 wake-up)
+0x0040  Block 1    64B   ┐
+  ...                    │  application data: Blocks 1..63
+0x0FC0  Block 63   64B   ┘  application slot = block_id << 6
 
 .bss (kernel zero-filled, zero heap):
-  rx_buf             80B  align 64     single RX frame scratch
+  rx_buffer        1024B  align 64     single RX datagram scratch
+  tx_buffer          80B  align 64     assembled Wire v2 frame
   block_seq_table   512B  align 64     64 × u64 per-block sequence slots
   dns_ns_ip / dns_qbuf / peer_staging_buf ...   RFC 1035 stack (src/net/)
   peer_table        1024B align 64     64 × 16B sockaddr_in active peers
@@ -177,20 +189,25 @@ before touching SHM, so replaying an old state is a no-op.
 Consumers (Go/Rust/Python/…) map the same file `O_RDONLY, PROT_READ,
 MAP_SHARED` — the kernel enforces the isolation between the Assembly data
 plane and business logic; there are no locks to acquire and no file
-writes from the reader side.
+writes from the reader side. The slab carries no cross-process SeqLock (the
+sequence table is private `.bss`), so a 64-byte payload read can tear: use a
+stabilized double-read or a checksum/epoch inside the payload when snapshot
+consistency matters. Naturally aligned 8-byte fields are safe.
 
 ---
 
-## 6. Module Map (all with ≤35-line ABI sidecars)
+## 6. Module Map (24 modules, all with ≤35-line ABI sidecars)
 
 | Path | Role |
 |---|---|
 | `src/concrete_main.asm` | Boot sequence, epoll registration, `_start` |
+| `src/concrete_sync.asm` | Wire v2 RX/TX handlers: validation, SHM commit, dirty-bitmap broadcast |
 | `src/concrete_net.asm` | UDP + trigger sockets, epoll loop, dispatch tags |
 | `src/concrete_shm.asm` | `/dev/shm` mmap at boot |
 | `src/concrete_env.asm` | `CONCRETE_*` env parsing |
 | `src/concrete_signals.asm` | `SA_RESTORER` + rt_sigreturn trampoline, graceful shutdown |
 | `src/concrete_utils.asm` | `_die`, `_print_dec`, shared helpers |
+| `src/concrete_trigger.asm` | Diagnostic Wire v2 producer CLI (separate binary) |
 | `src/sync/seq_guard.asm` | CAS LWW commit (pure) |
 | `src/sync/seq_clock.asm` | HLC auto-stamp + horizon (Syscall-IO) |
 | `src/sync/mesh_relay.asm` | TTL-gated `MSG_DONTWAIT` fan-out |
@@ -205,5 +222,7 @@ writes from the reader side.
 | `src/net/resolv_conf.asm` | resolv.conf parser (pure) |
 | `src/net/dns_boot.asm`, `dns_udp.asm`, `dns_resolve.asm`, `dns_parse.asm` | Ported la-roca-identity DNS stack |
 
-Build: `make` → static ELF `bin/concrete_core` (~10 KB) +
-`bin/concrete_trigger` (local IPC wake-up producer).
+Build: `make` → static ELF `bin/concrete_core` (~13 KB stripped, ~29 KB with
+DWARF debug info) +
+`bin/concrete_trigger` (diagnostic Wire v2 producer on `127.0.0.1:8080`, not
+the `PORT+1` dirty-bitmap wake-up).

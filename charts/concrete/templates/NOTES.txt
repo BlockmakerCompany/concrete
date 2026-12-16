@@ -10,10 +10,10 @@ Distributed Shared Memory cluster:
 Send a primary frame to any replica (auto-stamped, replicated ttl 1->0):
   POD=$(kubectl get pods -l app.kubernetes.io/instance={{ .Release.Name }} \
         -o jsonpath='{.items[0].status.podIP}')
-  python3 - <<'EOF'
-import socket, struct
+  python3 - "$POD" <<'EOF'
+import socket, struct, sys
 f = b"CONC" + struct.pack("<BBH", 1, 7, 0) + struct.pack("<Q", 0) + b"HELLO".ljust(64, b"\x00")
-socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(f, ("{{ "$POD" }}", {{ .Values.port }}))
+socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(f, (sys.argv[1], {{ .Values.port }}))
 EOF
 
 Verify convergence (with debugSidecar.enabled=true):

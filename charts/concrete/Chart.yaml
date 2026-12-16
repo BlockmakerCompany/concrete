@@ -2,7 +2,7 @@ apiVersion: v2
 name: concrete
 description: >-
   Concrete — ultra-low latency Distributed Shared Memory (DSM) engine written
-  in pure x86_64 Assembly. 10 KB static binary, zero libc, ~480k PPS UDP
+  in pure x86_64 Assembly. ~13 KB stripped static binary, zero libc, ~480k PPS UDP
   ingestion into a 4 KB shared-memory slab with lock-free Last-Write-Wins
   ordering and autonomous Headless-Service peer discovery.
 type: application
